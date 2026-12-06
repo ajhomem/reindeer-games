@@ -22,6 +22,8 @@ All screenshots live in [`docs/screenshots`](docs/screenshots). To add one, drop
 | ![Home](docs/screenshots/home.png) Home | ![Reindeer detail](docs/screenshots/reindeer-detail.png) Reindeer controls |
 | ![Setup](docs/screenshots/setup.png) Setup | ![Pixel map](docs/screenshots/pixel-map.png) Pixel map |
 | ![Network](docs/screenshots/network.png) Network signal | ![Firmware](docs/screenshots/firmware.png) Firmware updates |
+| ![Scene](docs/screenshots/scene.png) Scene chain with reins | ![Schedule](docs/screenshots/schedule.png) Schedule |
+| ![New timer](docs/screenshots/schedule-timer.png) New timer | |
 
 ## How it fits together
 
