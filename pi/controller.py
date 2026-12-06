@@ -14,17 +14,23 @@ Only needs python3-serial (sudo apt install python3-serial).
 
 import argparse
 import base64
+import collections
 import glob
 import hashlib
 import hmac
 import json
+import logging
+import logging.handlers
 import os
 import queue
 import random
 import re
+import signal
 import struct
+import sys
 import threading
 import time
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -42,6 +48,98 @@ MAC_RE = re.compile(r"^([0-9A-F]{2}:){5}[0-9A-F]{2}$|^\*$")
 FX_NAMES = ["Solid", "Breathe", "Rainbow", "Chase", "Twinkle", "Candy cane"]
 ORDER_NAMES = ["GRBW", "RGBW", "WRGB", "RBGW", "GRB (no white)"]
 
+# Connection / error log: logs/reindeer.log, rotated at 1 MB with 5 old files kept
+LOG_DIR = os.path.join(HERE, "logs")
+LOG_FILE = os.path.join(LOG_DIR, "reindeer.log")
+LOG_KEEP = 400          # newest lines kept in memory for the dashboard
+SUMMARY_EVERY = 1800.0  # seconds between status summary lines
+NET_IFACES = ("wlan0", "eth0")  # the Pi's own network links, watched for drops
+
+
+class EventLog:
+    """Bridge, reindeer and network comings and goings, plus errors.
+
+    Written to a rotating file that survives restarts and reboots, echoed to
+    stdout (the systemd journal), and the newest lines kept for the dashboard.
+    """
+
+    def __init__(self, path=LOG_FILE):
+        self.lock = threading.Lock()
+        self.recent = collections.deque(maxlen=LOG_KEEP)
+        self.log = logging.getLogger("reindeer")
+        self.log.setLevel(logging.INFO)
+        self.log.propagate = False
+        self.path = None
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            self._load_tail(path)
+            h = logging.handlers.RotatingFileHandler(path, maxBytes=1_000_000, backupCount=5, encoding="utf-8")
+            h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s", "%Y-%m-%d %H:%M:%S"))
+            self.log.addHandler(h)
+            self.path = path
+        except OSError as e:
+            print(f"No log file ({e}); logging to the journal only", flush=True)
+
+    def _load_tail(self, path):
+        """Lines from before this start, so the dashboard shows what led up to a restart."""
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                lines = collections.deque(f, maxlen=LOG_KEEP)
+        except OSError:
+            return
+        for ln in lines:
+            p = ln.rstrip("\n").split(maxsplit=3)
+            if len(p) < 4:
+                continue
+            try:
+                t = time.mktime(time.strptime(p[0] + " " + p[1], "%Y-%m-%d %H:%M:%S"))
+            except ValueError:
+                continue
+            self.recent.append({"t": t, "lvl": p[2], "msg": p[3]})
+
+    def add(self, msg, lvl="INFO"):
+        self.log.log(getattr(logging, lvl, logging.INFO), msg)
+        print(f"{lvl} {msg}", flush=True)
+        with self.lock:
+            self.recent.append({"t": time.time(), "lvl": lvl, "msg": msg})
+
+    def tail(self, n=LOG_KEEP):
+        with self.lock:
+            return list(self.recent)[-n:]
+
+
+EV = None  # the EventLog, made in main()
+
+
+def log_event(msg, lvl="INFO"):
+    if EV:
+        EV.add(msg, lvl)
+    else:
+        print(f"{lvl} {msg}", flush=True)
+
+
+def fmt_secs(s):
+    s = int(s)
+    if s < 120:
+        return f"{s} s"
+    if s < 7200:
+        return f"{s // 60} min"
+    return f"{s // 3600} h {s % 3600 // 60} min"
+
+
+def node_signal(n):
+    """Short signal description of a reindeer for the log."""
+    parts = []
+    if n.get("rssi") is not None:
+        parts.append(f"rssi {n['rssi']} dBm")
+    if n.get("nrssi") is not None:
+        parts.append(f"it hears {n['nrssi']} dBm")
+    if n.get("hops"):
+        parts.append(f"{n['hops']} hops via {n.get('via') or '?'}")
+    if n.get("up") is not None:
+        parts.append(f"up {fmt_secs(n['up'])}")
+    return ", ".join(parts) or "no signal info"
+
 # Pixel map (see MapMsg in the firmware's protocol.h)
 MAP_PER_MSG = 48
 MAP_PARTS = 4
@@ -52,7 +150,7 @@ MAP_MODES = ["path", "lr", "rl", "bt", "tb", "out", "in"]
 
 # Scene chain (see SceneMsg in the firmware's protocol.h)
 REINS_MAX_PIXELS = 600
-SCENE_KEYS = ("reins", "chain", "drev", "rrev")  # kept per reindeer in nodes.json
+SCENE_KEYS = ("reins", "chain", "drev", "rrev", "rbefore")  # kept per reindeer in nodes.json
 SCENE_RETRY = 15.0  # seconds between automatic re-sends to a reindeer that has the wrong share
 
 
@@ -243,16 +341,26 @@ class Hub:
             return  # boot noise from the ESP32
         t = msg.get("t")
         heal = None
+        notes = []  # (text, level) for the event log, written after the lock is let go
         with self.lock:
             self.bridge["last"] = time.time()
             if t == "bridge":
                 self.bridge["mac"] = msg.get("mac")
             elif t == "hb" and isinstance(msg.get("ms"), int):
+                old = self.bridge.get("clk")
+                if old and msg["ms"] + 5000 < old[0]:
+                    notes.append((f"Bridge restarted (it had been up {fmt_secs(old[0] / 1000)})", "WARNING"))
                 self.bridge["clk"] = (msg["ms"], time.time())  # bridge clock = effect time
             elif t == "st":
                 mac = msg["mac"]
                 new = mac not in self.nodes
                 n = self.nodes.setdefault(mac, {"mac": mac, "order": len(self.nodes)})
+                if new:
+                    notes.append((f"New reindeer {msg.get('name') or mac} ({mac})", "INFO"))
+                if (isinstance(n.get("up"), int) and isinstance(msg.get("up"), int)
+                        and msg["up"] + 5 < n["up"]):
+                    notes.append((f"{n.get('name') or mac} restarted (it had been up {fmt_secs(n['up'])}, "
+                                  f"rssi {msg.get('rssi')} dBm)", "WARNING"))
                 renamed = n.get("name") != msg.get("name")
                 n.update({k: msg[k] for k in ("name", "rssi", "nrssi", "on", "r", "g", "b", "w",
                                               "bri", "fx", "spd", "px", "ord", "up",
@@ -275,6 +383,8 @@ class Hub:
                 mac = str(msg.get("mac", "")).upper()
                 info = {"build": msg.get("build"), "oerr": msg.get("oerr"), "ocount": msg.get("ocount")}
                 if msg.get("bridge"):
+                    if self.bridge.get("build") != info["build"]:
+                        notes.append((f"Bridge firmware {info['build']}", "INFO"))
                     self.bridge.update(info, mac=mac)
                 elif mac in self.nodes:
                     self.nodes[mac].update(info)
@@ -298,6 +408,12 @@ class Hub:
             elif t == "oreq":
                 if str(msg.get("mac", "")).upper() == self.ota_cur:
                     self.ota_req.put(msg)
+            bmac = self.bridge.get("mac")  # set by several message kinds
+            if bmac and bmac != getattr(self, "_logged_bmac", None):
+                self._logged_bmac = bmac
+                notes.append((f"Bridge {bmac} answering", "INFO"))
+        for text, lvl in notes:
+            log_event(text, lvl)
         if heal:
             self.scene_push([heal])
         if t in ("st", "bridge", "nb", "info", "map", "scn"):
@@ -470,8 +586,14 @@ class Hub:
             mp = n.get("map") or {}
             dlen = max(1, int(mp.get("span") or n.get("px") or 50))
             rpx = int(n.get("reins") or 0)
-            out[n["mac"]] = {"d": [off, dlen, int(bool(n.get("drev")))], "rpx": rpx,
-                             "r": [off + dlen, rpx, int(bool(n.get("rrev")))] if rpx else [0, 0, 0]}
+            # Reins after the reindeer (toward the next one) or before it (toward the
+            # previous one). rrev = wired from the far end, so pixel 1 sits away from
+            # this reindeer; on the line that is reversed when the reins come after it.
+            before = bool(n.get("rbefore")) and rpx
+            far = bool(n.get("rrev"))
+            d0, r0 = (off + rpx, off) if before else (off, off + dlen)
+            out[n["mac"]] = {"d": [d0, dlen, int(bool(n.get("drev")))], "rpx": rpx, "rbefore": int(bool(before)),
+                             "r": [r0, rpx, int(far != bool(before))] if rpx else [0, 0, 0]}
             off += dlen + rpx
         total = min(off, 65535)
         for v in out.values():
@@ -506,7 +628,7 @@ class Hub:
                     continue
                 if "reins" in cfg:
                     n["reins"] = max(0, min(REINS_MAX_PIXELS, int(cfg["reins"])))
-                for k in ("drev", "rrev"):
+                for k in ("drev", "rrev", "rbefore"):
                     if k in cfg:
                         n[k] = 1 if cfg[k] else 0
             self._save_known()
@@ -591,7 +713,56 @@ class Hub:
     def _ota_set(self, mac, **kw):
         with self.lock:
             self.ota.setdefault(mac, {}).update(kw, t=time.time())
+            name = self.nodes.get(mac, {}).get("name") or mac
+        st = kw.get("state")
+        if st in ("starting", "done", "failed"):
+            log_event(f"Firmware update {name}: {st}" + (f" ({kw['msg']})" if kw.get("msg") else ""),
+                      "WARNING" if st == "failed" else "INFO")
         self.broadcast()
+
+    def health_worker(self):
+        """Logs reindeer going on and off line, the Pi's own network links, and a
+        regular summary, so a problem overnight can be traced the next day."""
+        was = {}         # mac -> online
+        links = {}       # iface -> operstate
+        last_sum = time.time() - SUMMARY_EVERY + 60  # first summary a minute after start
+        while True:
+            try:
+                now = time.time()
+                with self.lock:
+                    nodes = [dict(n) for n in self.nodes.values()]
+                    b = dict(self.bridge)
+                for n in nodes:
+                    mac, name = n["mac"], n.get("name") or n["mac"]
+                    on = bool(n.get("last")) and now - n["last"] < OFFLINE_AFTER
+                    if on != was.get(mac, False):
+                        if on:
+                            log_event(f"{name} online ({node_signal(n)})")
+                        else:
+                            log_event(f"{name} offline (last heard: {node_signal(n)})", "WARNING")
+                    was[mac] = on
+                for iface in NET_IFACES:
+                    try:
+                        with open(f"/sys/class/net/{iface}/operstate") as f:
+                            st = f.read().strip()
+                    except OSError:
+                        continue
+                    if iface in links and st != links[iface]:
+                        log_event(f"Pi network {iface} {links[iface]} -> {st}",
+                                  "INFO" if st == "up" else "WARNING")
+                    links[iface] = st
+                if now - last_sum >= SUMMARY_EVERY:
+                    last_sum = now
+                    bon = b["connected"] and now - b["last"] < OFFLINE_AFTER
+                    up = [n for n in nodes if n.get("last") and now - n["last"] < OFFLINE_AFTER]
+                    sig = ", ".join(f"{n.get('name')} {n.get('rssi')} dBm" for n in up)
+                    net = ", ".join(f"{k} {v}" for k, v in links.items())
+                    log_event(f"Status: bridge {'OK' if bon else 'NOT talking'}, {len(up)} of {len(nodes)} "
+                              f"reindeer online{' (' + sig + ')' if sig else ''}; Pi {net or 'no network info'}",
+                              "INFO" if bon and len(up) == len(nodes) else "WARNING")
+            except Exception:
+                log_event("health check error: " + traceback.format_exc().strip().replace("\n", " | "), "ERROR")
+            time.sleep(2)
 
     def ota_worker(self):
         while True:
@@ -739,9 +910,14 @@ def find_port():
 def serial_worker(hub, port_arg):
     import serial  # python3-serial
 
+    problem = None  # last "no port" / "can't open" note, so a long outage logs once, not every 2 s
+    since = time.time()
     while True:
         port = port_arg or find_port()
         if not port:
+            if problem != "noport":
+                log_event("No bridge USB port found (is the bridge plugged in?)", "WARNING")
+                problem, since = "noport", time.time()
             with hub.lock:
                 hub.bridge.update(connected=False, port=None)
             hub.broadcast()
@@ -757,22 +933,30 @@ def serial_worker(hub, port_arg):
             ser.baudrate = 9600
             ser.baudrate = 115200
         except Exception as e:
-            print(f"Can't open {port}: {e}")
+            if problem != f"open:{e}":
+                log_event(f"Can't open {port}: {e}", "ERROR")
+                problem, since = f"open:{e}", time.time()
             time.sleep(2)
             continue
-        print(f"Bridge on {port}")
+        log_event(f"Bridge port opened: {port}" +
+                  (f" (after {fmt_secs(time.time() - since)} without it)" if problem else ""))
+        problem = None
         wlock = threading.Lock()
+        werr = [None]
 
         def send(line, ser=ser):
             with wlock:
                 try:
                     ser.write((line + "\n").encode())
+                    werr[0] = None
                 except Exception as e:
-                    print("write failed:", e)
+                    if str(e) != werr[0]:  # once per kind of failure
+                        log_event(f"Bridge write failed: {e}", "ERROR")
+                    werr[0] = str(e)
 
         hub.send_line = send
         with hub.lock:
-            hub.bridge.update(connected=True, port=port, last=time.time())
+            hub.bridge.update(connected=True, port=port, last=time.time(), clk=None)
         hub.broadcast()
         time.sleep(1.5)
         send("PING")
@@ -792,7 +976,8 @@ def serial_worker(hub, port_arg):
                 if time.time() - heard > 15:
                     raise IOError("no valid data from the bridge for 15 s")
         except Exception as e:
-            print(f"Bridge lost: {e}")
+            problem, since = "lost", time.time()
+            log_event(f"Bridge lost after {fmt_secs(time.time() - opened)}: {e}", "WARNING")
         try:
             ser.close()
         except Exception:
@@ -1126,7 +1311,7 @@ class Scheduler:
         return list(e["target"])
 
     def _do(self, e):
-        print(f"Schedule: {e['name'] or e['time']} -> {e['act']}", flush=True)
+        log_event(f"Schedule: {e['name'] or e['time']} -> {e['act']}")
         for mac in self._targets(e):
             try:
                 self.hub.command({"cmd": "set", "mac": mac, **e["act"]})
@@ -1181,6 +1366,15 @@ def make_handler(hub):
                 return self._send(200, json.dumps(hub.snapshot()))
             if path == "/api/events":
                 return self._events()
+            if path == "/api/log":  # newest event log lines for the dashboard
+                return self._send(200, json.dumps({"lines": EV.tail() if EV else [],
+                                                   "file": EV.path if EV else None}))
+            if path == "/log.txt":  # the whole current log file, to read or save from a browser
+                try:
+                    with open(EV.path if EV and EV.path else LOG_FILE, "rb") as fh:
+                        return self._send(200, fh.read(), "text/plain; charset=utf-8")
+                except OSError:
+                    return self._send(404, "no log yet", "text/plain")
             if path == "/":
                 path = "/index.html"
             f = os.path.normpath(os.path.join(STATIC, path.lstrip("/")))
@@ -1246,16 +1440,39 @@ def main():
     ap.add_argument("--demo", action="store_true", help="run with fake reindeer")
     args = ap.parse_args()
 
+    global EV
+    EV = EventLog(os.path.join(LOG_DIR, "demo.log") if args.demo else LOG_FILE)
+    log_event(f"Controller started (pid {os.getpid()}{', demo' if args.demo else ''})")
+
+    def thread_crash(a):
+        if a.exc_type is not SystemExit:
+            log_event(f"Thread {a.thread.name if a.thread else '?'} crashed: "
+                      + "".join(traceback.format_exception(a.exc_type, a.exc_value, a.exc_traceback)).strip()
+                      .replace("\n", " | "), "ERROR")
+    threading.excepthook = thread_crash
+
+    def stop(signum, _frame):
+        log_event(f"Controller stopping ({signal.Signals(signum).name})")
+        sys.exit(0)
+    signal.signal(signal.SIGTERM, stop)
+
     hub = Hub()
     worker = demo_worker if args.demo else serial_worker
     wargs = (hub,) if args.demo else (hub, args.port)
-    threading.Thread(target=worker, args=wargs, daemon=True).start()
-    threading.Thread(target=hub.ota_worker, daemon=True).start()
+    threading.Thread(target=worker, args=wargs, daemon=True, name="serial").start()
+    threading.Thread(target=hub.ota_worker, daemon=True, name="ota").start()
+    threading.Thread(target=hub.health_worker, daemon=True, name="health").start()
 
     srv = ThreadingHTTPServer((args.bind, args.http), make_handler(hub))
     srv.daemon_threads = True
-    print(f"Dashboard on http://localhost:{args.http}")
-    srv.serve_forever()
+    print(f"Dashboard on http://localhost:{args.http}", flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        log_event("Controller stopping (Ctrl+C)")
+    except Exception:
+        log_event("Controller crashed: " + traceback.format_exc().strip().replace("\n", " | "), "ERROR")
+        raise
 
 
 if __name__ == "__main__":

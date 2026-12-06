@@ -6,6 +6,7 @@ ota_key.txt
 pi/nodes.json
 pi/schedule.json
 pi/firmware/
+pi/logs/
 *.bak*
 
 # Build output

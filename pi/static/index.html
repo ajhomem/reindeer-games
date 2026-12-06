@@ -125,6 +125,12 @@ input[type=range]::-moz-range-thumb{width:30px;height:30px;border-radius:50%;bac
 .fwrow .nm{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fwrow .st{font-size:13px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fwrow button{grid-row:1/3;grid-column:2;min-height:44px}
+.log{flex:1;overflow-y:auto;padding:8px 12px;font-size:14px;user-select:text;-webkit-user-select:text}
+.log .ln{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;padding:5px 2px;border-bottom:1px solid var(--line)}
+.log .ln time{color:var(--mute);white-space:nowrap;font-variant-numeric:tabular-nums}
+.log .ln.WARNING span{color:var(--warn)}
+.log .ln.ERROR span{color:var(--bad);font-weight:700}
+.log .day{color:var(--mute);font-size:13px;font-weight:700;padding:10px 2px 2px}
 .prog{height:6px;border-radius:3px;background:var(--panel2);overflow:hidden;margin-top:3px}
 .prog i{display:block;height:100%;background:var(--accent)}
 
@@ -234,12 +240,23 @@ input[type=range]::-moz-range-thumb{width:30px;height:30px;border-radius:50%;bac
     <button id="netBack">‹ Back</button>
     <h1>Network signal</h1>
     <div class="pill"><span class="q-good">■</span>strong <span class="q-ok">■</span>fair <span class="q-weak">■</span>weak</div>
+    <button id="logBtn">Log</button>
     <button id="fwBtn">Firmware</button>
   </div>
   <div class="net">
     <svg id="netSvg" viewBox="0 0 440 360" preserveAspectRatio="xMidYMid meet"></svg>
     <div class="links" id="netList"></div>
   </div>
+</div>
+
+<!-- connection / error log kept on the Pi (logs/reindeer.log) -->
+<div class="sheet" id="logSheet">
+  <div class="top">
+    <button id="logBack">&lsaquo; Back</button>
+    <h1>Connection log</h1>
+    <button class="tgl" id="logProb" aria-label="Problems only"></button><span style="font-size:14px;color:var(--mute)">Problems only</span>
+  </div>
+  <div class="log" id="logList"></div>
 </div>
 
 <!-- firmware updates over the reindeer network -->
@@ -501,6 +518,26 @@ let netOpen = false, netFocus = null;
 $("netBtn").onclick = ()=>{ netOpen = true; netFocus = null; $("netSheet").classList.add("open"); renderNet(); };
 $("netBack").onclick = ()=>{ netOpen = false; $("netSheet").classList.remove("open"); };
 
+// ---------- connection log ----------
+let logTimer = null, logProb = false, logLines = [];
+async function loadLog(){
+  try { logLines = (await (await fetch("/api/log",{cache:"no-store"})).json()).lines || []; } catch(e){ return; }
+  renderLog();
+}
+function renderLog(){
+  const rows = logLines.filter(l=>!logProb || l.lvl!=="INFO").slice().reverse();  // newest first
+  let day = "", html = "";
+  for(const l of rows){
+    const d = new Date(l.t*1000), ds = d.toLocaleDateString([], {weekday:"short", month:"short", day:"numeric"});
+    if(ds!==day){ day = ds; html += `<div class="day">${esc(ds)}</div>`; }
+    html += `<div class="ln ${esc(l.lvl)}"><time>${d.toLocaleTimeString([], {hour:"numeric", minute:"2-digit", second:"2-digit"})}</time><span>${esc(l.msg)}</span></div>`;
+  }
+  setHTML("logList", html || `<div class="note">Nothing logged yet.</div>`);
+}
+$("logBtn").onclick = ()=>{ $("logSheet").classList.add("open"); loadLog(); clearInterval(logTimer); logTimer = setInterval(loadLog, 3000); };
+$("logBack").onclick = ()=>{ $("logSheet").classList.remove("open"); clearInterval(logTimer); logTimer = null; };
+$("logProb").onclick = ()=>{ logProb = !logProb; $("logProb").className = "tgl"+(logProb?" on":""); renderLog(); };
+
 function quality(r){ return r==null ? "none" : r>-67 ? "good" : r>-78 ? "ok" : "weak"; }
 const QCOL = {good:"var(--good)", ok:"var(--warn)", weak:"var(--bad)", none:"var(--line)"};
 
@@ -641,7 +678,7 @@ $("fwList").addEventListener("pointerup", e=>{
 });
 
 // ---------- pixel map ----------
-// Step by step: the reindeer lights one section of its strip, you tap where
+// Step by step: the reindeer lights one section of its strip, Albert taps where
 // that section is on the picture. Sections that lie on top of each other get
 // the same spot (a tap near an earlier dot snaps onto it), so they light alike.
 // The Pi turns the taps into positions along a direction; effects run that way.
@@ -980,7 +1017,8 @@ $("mapSvg").addEventListener("pointerup", e=>{
 // effects flow along the whole chain. Changes go to the Pi right away.
 let SC = null;  // {sel: mac} while the scene screen is open
 let scDraft = null, scTimer = null;  // reins counts being changed, sent after a pause
-function scChain(){ return S.nodes.filter(n=>n.scene && n.scene.total>0).sort((a,b)=>a.scene.d[0]-b.scene.d[0]); }
+function scStart(n){ const sc = n.scene; return sc.rpx && sc.rbefore ? sc.r[0] : sc.d[0]; }
+function scChain(){ return S.nodes.filter(n=>n.scene && n.scene.total>0).sort((a,b)=>scStart(a)-scStart(b)); }
 function scSend(chain, nodes){
   cmd({cmd:"scene", mac:"*", chain: chain.map(n=>n.mac), nodes: nodes||{}});
 }
@@ -1007,7 +1045,7 @@ function renderScene(){
   if(SC.sel && !S.nodes.find(n=>n.mac===SC.sel)) SC.sel = null;
   const rows = ch.map((n,i)=>{
     const sc = n.scene, last = i===ch.length-1, rp = scDraft && scDraft.mac===n.mac ? scDraft.px : sc.rpx;
-    const what = `reindeer ${sc.d[1]}${rp?` + reins ${rp} px`:last&&ch.length>1?" (end of chain)":""}`;
+    const what = rp && sc.rbefore ? `reins ${rp} px + reindeer ${sc.d[1]}` : `reindeer ${sc.d[1]}${rp?` + reins ${rp} px`:last&&ch.length>1?" (end of chain)":""}`;
     return `<div class="scrow ${SC.sel===n.mac?"sel":""}" data-scsel="${n.mac}"><span class="ix">${i+1}</span>
       <span class="nm">${esc(n.name||n.mac)}</span><span class="st">${what} · ${scStatus(n)}</span>
       <span class="bt"><button data-scup="${n.mac}" ${i?"":"disabled"} aria-label="Earlier">&#9650;</button><button data-scdn="${n.mac}" ${last?"disabled":""} aria-label="Later">&#9660;</button></span></div>`;
@@ -1022,10 +1060,11 @@ function renderScene(){
       <div class="lbl">Reins strip (GPIO 17), pixels</div>
       <div class="pxrow"><button data-scpx="-10">&minus;10</button><button data-scpx="-1">&minus;1</button><span class="num">${rp}</span><button data-scpx="1">+1</button><button data-scpx="10">+10</button></div>
       <button data-scflip="drev">${sc.d[2]?"Reindeer: runs backward":"Reindeer: runs forward"}</button>
-      ${rp?`<button data-scflip="rrev">${sc.r[2]?"Reins: start at the far end":"Reins: start at this reindeer"}</button>`:""}
+      ${rp?`<button data-scflip="rbefore">${sc.rbefore?"Reins: to the reindeer before":"Reins: to the next reindeer"}</button>
+      <button data-scflip="rrev">${(sc.r[2]?1:0)!==(sc.rbefore?1:0)?"Wired from the far end":"Wired from this reindeer"}</button>`:""}
       <button id="scId">Identify</button>
       <button id="scRemove">Take out of the chain</button>
-      <div class="note">Forward means the flow runs along the reindeer the same way as on its Map screen. If a reindeer's reins light up the wrong way round, flip them here.</div>`;
+      <div class="note">Forward means the flow runs along the reindeer the same way as on its Map screen. The white dot in the picture marks where each reins strip's data wire goes in; if the reins animate the wrong way round, change "wired from".</div>`;
   } else {
     side = `<div class="note">Tap a reindeer in the chain to set up its reins. ${ch.length?"Each one's length on the line is its mapped size (or its pixel count), so stripes keep their size.":""}</div>`;
   }
@@ -1048,7 +1087,8 @@ $("sceneSheet").addEventListener("click", e=>{
   }
   else if(d.scflip && SC.sel){
     const n = S.nodes.find(x=>x.mac===SC.sel), k = d.scflip;
-    scSend(ch, {[n.mac]: {[k]: k==="drev" ? !n.scene.d[2] : !n.scene.r[2]}});
+    const sc = n.scene, far = (sc.r[2]?1:0) !== (sc.rbefore?1:0);
+    scSend(ch, {[n.mac]: {[k]: k==="drev" ? !sc.d[2] : k==="rrev" ? !far : !sc.rbefore}});
   }
   else if(d.scpx && SC.sel){
     const n = S.nodes.find(x=>x.mac===SC.sel);
@@ -1103,7 +1143,11 @@ function drawScene(){
     ctx.fillStyle = "#eef2f4";
     ctx.fillText(`${i+1}. ${n.name||""}`.slice(0, Math.max(3, Math.floor((b-a)/7))), (a+b)/2, 40);
     ctx.strokeStyle = "#2e373d"; ctx.lineWidth = 1; ctx.strokeRect(a+0.5, 58.5, b-a-1, 33);
-    if(sc.rpx){ const ra = X(sc.r[0]), rb = X(sc.r[0]+sc.r[1]); ctx.fillStyle = "#93a1aa"; ctx.fillText("reins", (ra+rb)/2, 104); }
+    if(sc.rpx){
+      const ra = X(sc.r[0]), rb = X(sc.r[0]+sc.r[1]); ctx.fillStyle = "#93a1aa"; ctx.fillText("reins", (ra+rb)/2, 104);
+      // where the reins' data wire goes in (pixel 1)
+      ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(sc.r[2] ? rb - 3 : ra + 3, 75, 3, 0, 2*Math.PI); ctx.fill();
+    }
   });
   ctx.fillStyle = "#93a1aa"; ctx.textAlign = "left"; ctx.fillText("start", x0, 130);
   ctx.textAlign = "right"; ctx.fillText("flows this way →", W - 14, 130);

@@ -171,6 +171,11 @@ How it works: every board records the signal of each board it hears transmit (an
 
 ![Network screen](docs/screenshots/network.png)
 
+### Connection log
+
+The controller keeps a history of what came and went in `~/reindeer/logs/reindeer.log` on the Pi. The file rotates at 1 MB and keeps 5 old files, so it survives restarts and reboots. It records the bridge port opening, being lost and reopening (with how long it was gone), a new bridge MAC or firmware, each reindeer going online or offline (with its signal, hops and uptime), reindeer and bridge restarts, firmware updates, timers that ran, the Pi's own Wi-Fi or Ethernet link dropping, crashes, and controller starts and stops. Every 30 minutes it adds a status line (bridge OK or not, how many reindeer online, their signal). That way a problem overnight can be traced the next morning.
+
+On the dashboard: Network > **Log** shows the newest lines first, and **Problems only** hides the routine ones. The whole file is at `http://<your-pi>.local:8080/log.txt`. The same lines also go to the systemd journal.
 ## Safety limits built into the node
 
 - Software current cap of about 12 A per reindeer (`MAX_MILLIAMPS` in `reindeer_node.ino`). Bright frames are scaled down so a bug or an all-white setting can't overload the power supply (LRS-350-24 in the build plan).
