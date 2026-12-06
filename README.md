@@ -2,7 +2,7 @@
 
 Outdoor reindeer cutouts outlined in addressable RGBW LED strip (WS2814), each driven by its own ESP32, all kept in sync over ESP-NOW and controlled from a Raspberry Pi touchscreen. The reindeer can be in different yards: boards relay for each other, so each one only has to reach a neighbour.
 
-Status: working proof of concept (3 boards + Pi). Planned work and ideas are tracked in the issues.
+Status: working proof of concept (3 boards + Pi). Done work, work in progress and ideas are on the [roadmap board](https://github.com/users/ajhomem/projects/2).
 
 | Folder | What |
 | --- | --- |
@@ -12,6 +12,16 @@ Status: working proof of concept (3 boards + Pi). Planned work and ideas are tra
 | `docs/` | Screenshots and the 24 V hardware build plan (`reindeer-24v-rgbw-plan.html`) |
 
 ![Home screen](docs/screenshots/home.png)
+
+## Screenshots
+
+All screenshots live in [`docs/screenshots`](docs/screenshots). To add one, drop a PNG in that folder (on GitHub: open the folder, **Add file > Upload files**) and add a line below. For work in progress, paste the image straight into a comment on its issue on the [roadmap board](https://github.com/users/ajhomem/projects/2).
+
+| | |
+| --- | --- |
+| ![Home](docs/screenshots/home.png) Home | ![Reindeer detail](docs/screenshots/reindeer-detail.png) Reindeer controls |
+| ![Setup](docs/screenshots/setup.png) Setup | ![Pixel map](docs/screenshots/pixel-map.png) Pixel map |
+| ![Network](docs/screenshots/network.png) Network signal | ![Firmware](docs/screenshots/firmware.png) Firmware updates |
 
 ## How it fits together
 
