@@ -184,3 +184,7 @@ Every 3 s per board: `{"t":"nb","mac":"24:6F:28:AA:BB:CC","hops":1,"n":[{"mac":"
 Pixel map: `TST <mac> start=10 n=10 hold=60` lights pixels 10-19 only (n=0 stops). `MAP <mac> s=<session> p=<part> of=<parts> span=<px> d=<base64>` sends one part of a map (anchors of 2-byte pixel + 2-byte position, little-endian; of=0 removes it). Nodes report `{"t":"map","mac":"..","s":1234,"n":8,"span":30,"crc":28266}` every 10 s.
 
 Effects: 0 solid, 1 breathe, 2 rainbow, 3 chase, 4 twinkle, 5 candy cane. Color orders: 0 GRBW, 1 RGBW, 2 WRGB, 3 RBGW, 4 GRB (plain RGB strips for bench tests).
+
+## License
+
+MIT, see [LICENSE](LICENSE).
