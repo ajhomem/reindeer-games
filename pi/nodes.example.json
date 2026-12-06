@@ -1,0 +1,18 @@
+{
+ "24:6F:28:A0:00:33": {
+  "name": "Dasher",
+  "order": 0
+ },
+ "24:6F:28:A1:10:34": {
+  "name": "Dancer",
+  "order": 1
+ },
+ "24:6F:28:A3:30:36": {
+  "name": "Rudolph",
+  "order": 2
+ },
+ "24:6F:28:A2:20:35": {
+  "name": "Prancer",
+  "order": 3
+ }
+}

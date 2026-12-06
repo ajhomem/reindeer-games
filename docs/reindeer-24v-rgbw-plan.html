@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reindeer 24V Power Plan</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a technical build sheet for one person's outdoor display
+   IDEA an electrician's build sheet: one ruled wiring drawing, then the parts schedule
+   PICTURE wiring diagram of one reindeer module: PSU, fused feeders, strip, ESP32 data path
+   COLOUR stone ground, black ink, brick for +24 V, green for data, white panels
+   TYPE Schibsted Grotesk 700 + Schibsted Grotesk
+   LAYOUT title and verdict across the top, diagram full width beneath; one column of ruled sections below */
+:root{color-scheme:light dark;--bg:light-dark(#e7e4df,#171513);--panel:light-dark(#ffffff,#211e1b);--ink:light-dark(#141210,#ece8e2);--mute:light-dark(#5b554f,#a8a099);--rule:light-dark(#cfcac3,#3a3530);--brick:light-dark(#c8371e,#f0674c);--data:light-dark(#2c7a4b,#5cc48a);--tint:light-dark(#f4f1ec,#1d1a17)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip;margin:0}
+.band{padding-block:clamp(24px,3.5vw,52px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1180px;margin:0 auto}
+h1{font-size:clamp(32px,4.6vw,50px);line-height:1.05;letter-spacing:-.02em;margin:0 0 14px;font-weight:700;max-width:18em}
+h2{font-size:24px;line-height:1.15;letter-spacing:-.01em;margin:0 0 12px}
+h3{font-size:17px;margin:18px 0 6px}
+p{margin:0 0 12px;max-width:70ch}
+.lede{font-size:18px;max-width:62ch}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(10em,1fr));gap:1px;background:var(--rule);border:1px solid var(--rule);margin:22px 0 0}
+.figs div{background:var(--panel);padding:14px 16px}
+.figs b{display:block;font-size:30px;line-height:1.1;letter-spacing:-.02em;white-space:nowrap}
+.figs span{color:var(--mute);font-size:14px}
+.diagram{background:var(--panel);border:1px solid var(--rule);margin-top:22px;padding:12px}
+.scroll{overflow-x:auto}
+.diagram svg{display:block;width:100%;min-width:680px;height:auto}
+svg text{font:14px "Schibsted Grotesk",sans-serif;fill:var(--ink);paint-order:stroke;stroke:var(--panel);stroke-width:4px}
+.cap{color:var(--mute);font-size:14px;margin:8px 4px 0}
+section{border-top:1px solid var(--rule)}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(20px,4vw,56px)}
+ul,ol{padding-left:20px;margin:0 0 12px}
+li{margin-bottom:6px}
+table{border-collapse:collapse;width:100%;background:var(--panel);font-size:15px}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font-weight:700;border-bottom:2px solid var(--ink)}
+td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+tfoot td{font-weight:700;border-bottom:none}
+a{color:var(--brick)}
+.note{background:var(--tint);border-left:3px solid var(--brick);padding:12px 16px;margin:14px 0;max-width:72ch}
+.tag{font-size:13px;color:var(--mute)}
+@media(max-width:760px){.cols{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flex;justify-content:space-between;gap:12px;border:none;padding:3px 4px}.stack td::before{content:attr(data-l);color:var(--mute);flex:none}.stack td.n{text-align:right}}
+</style>
+</head><body>
+
+<header class="band">
+<div class="wrap">
+<h1>Four 24 V RGBW reindeer: one ESP32 and one supply each, fed every 10 m</h1>
+<p class="lede">Use 24 V FCOB WS2814 RGBW strip, the same chip and pixel spacing as the test reel, in an outdoor-rated (IP66 or IP67) version. Give each of the 4 reindeer its own module: a Mean Well LRS-350-24, an ESP32 with a 74AHCT125 level shifter, and fused power feeds at the start, every 10 m, and at the far end. At 24 V the strip draws half the current of 12 V, so you need fewer feeds and thinner wire, and the far end stays whiter. The current node firmware drives it as is.</p>
+<div class="figs">
+<div><b>213 to 320</b><span>pixels per reindeer (50 to 75 ft, 14 px/m)</span></div>
+<div><b>11 to 17 A</b><span>worst case per reindeer at full RGBW</span></div>
+<div><b>3 to 4 feeds</b><span>per reindeer, every 10 m plus the far end</span></div>
+<div><b>~$1,450</b><span>parts for 4 reindeer at 75 ft, approximate</span></div>
+</div>
+
+<div class="diagram"><div class="scroll">
+<svg viewBox="0 0 1000 420" role="img" aria-label="Wiring diagram for one 24 V reindeer module">
+<text x="30" y="30" style="fill:var(--mute)">120 V AC in</text>
+<line x1="70" y1="38" x2="70" y2="58" stroke="var(--mute)" stroke-width="3"/>
+<rect x="20" y="58" width="190" height="80" fill="var(--tint)" stroke="var(--ink)" stroke-width="2"/>
+<text x="34" y="90" style="font-weight:700">Mean Well LRS-350-24</text>
+<text x="34" y="114">24 V 14.6 A, box at mid-reindeer</text>
+<line x1="210" y1="80" x2="940" y2="80" stroke="var(--brick)" stroke-width="5"/>
+<line x1="210" y1="118" x2="955" y2="118" stroke="var(--ink)" stroke-width="5"/>
+<text x="470" y="70" style="fill:var(--brick)">+24 V, 14 AWG</text>
+<text x="470" y="148">GND, same gauge</text>
+<rect x="340" y="262" width="615" height="22" rx="3" fill="var(--panel)" stroke="var(--ink)" stroke-width="2"/>
+<g id="px"></g>
+<g id="joints"></g>
+<text x="340" y="310">0 m (DIN)</text>
+<text x="560" y="310">reel joints every 5 m</text>
+<text x="870" y="310">23 m end</text>
+<text x="420" y="338" style="fill:var(--mute)">FCOB WS2814 24 V RGBW, 75 ft = 5 reels, ~320 pixels</text>
+<text x="600" y="236" style="fill:var(--brick)">7.5 A fuse on every feed</text>
+<g id="feeds"></g>
+<rect x="20" y="186" width="150" height="54" fill="var(--tint)" stroke="var(--ink)" stroke-width="2"/>
+<text x="32" y="210" style="font-weight:700">Buck 24 → 5 V</text>
+<text x="32" y="230">36 V+ input, 2 A+</text>
+<line x1="60" y1="138" x2="60" y2="186" stroke="var(--brick)" stroke-width="3"/>
+<line x1="130" y1="138" x2="130" y2="186" stroke="var(--ink)" stroke-width="3"/>
+<rect x="20" y="300" width="150" height="70" fill="var(--tint)" stroke="var(--ink)" stroke-width="2"/>
+<text x="32" y="328" style="font-weight:700">ESP32</text>
+<text x="32" y="352">5V/VIN pin, GPIO16</text>
+<line x1="60" y1="240" x2="60" y2="300" stroke="var(--brick)" stroke-width="3"/>
+<text x="68" y="275" style="fill:var(--mute)">5 V</text>
+<line x1="130" y1="240" x2="130" y2="300" stroke="var(--ink)" stroke-width="3"/>
+<rect x="200" y="300" width="110" height="70" fill="var(--tint)" stroke="var(--ink)" stroke-width="2"/>
+<text x="212" y="328" style="font-weight:700">74AHCT125</text>
+<text x="212" y="352">3.3 → 5 V</text>
+<line x1="150" y1="213" x2="255" y2="213" stroke="var(--brick)" stroke-width="2"/>
+<line x1="255" y1="213" x2="255" y2="300" stroke="var(--brick)" stroke-width="2"/>
+<line x1="170" y1="335" x2="200" y2="335" stroke="var(--data)" stroke-width="3"/>
+<polyline points="310,335 330,335 330,273 340,273" fill="none" stroke="var(--data)" stroke-width="3"/>
+<rect x="316" y="296" width="28" height="12" fill="var(--panel)" stroke="var(--data)" stroke-width="2"/>
+<text x="210" y="398" style="fill:var(--data)">Data: 330 Ω in series, keep under ~3 m</text>
+<text x="350" y="236" style="fill:var(--mute)">1000 µF 35 V at DIN</text>
+</svg>
+</div>
+<p class="cap">One reindeer module, drawn for a 75 ft outline (4 feeds at 0, 10, 20 m and the end). A 50 ft reindeer needs 3 (0, 10 m and the end at about 15 m). Red is +24 V, black is ground, green is data. Every ground is tied together: PSU, strip, buck, shifter and ESP32.</p>
+</div>
+</div>
+</header>
+
+<section class="band"><div class="wrap cols">
+<div>
+<h2>The strip: FCOB WS2814 24 V RGBW</h2>
+<p>This is the strip family you bench tested. On the 24 V version each WS2814 chip drives one 71 mm (2.8 in) segment, so you get <b>14 pixels per metre</b>. The FCOB (flip chip on board) LEDs sit so close together that each segment glows as a solid line, which reads like neon on a cutout.</p>
+<ul>
+<li><b>Recommended:</b> BTF-LIGHTING FCOB WS2814 24 V RGBW 3000 K, 5 m reel, <b>IP66</b> version (the reel you have is IP30, indoor only). An IP67 sleeved version is better for runs that sit in rain or snow.</li>
+<li><b>Same settings as the test reel:</b> color order WRGB per BTF's listing; confirm with Identify before mounting. Pixel count is 70 per 5 m reel.</li>
+<li><b>Power:</b> about 18 W/m at full RGBW, which is 0.75 A per metre at 24 V.</li>
+<li><b>If you want finer steps:</b> 24 V 5050 WS2814 strips exist at 10 to 20 px/m, but with visible dots. FCOB at 14 px/m is the better look for outlines.</li>
+<li><b>Cut only on the marks</b>, every 71 mm. Cutting between them kills that segment.</li>
+</ul>
+</div>
+<div>
+<h2>What changes from the 12 V plan</h2>
+<table>
+<thead><tr><th></th><th>12 V plan</th><th>24 V plan</th></tr></thead>
+<tbody>
+<tr><td>Pixels, 75 ft</td><td>~460</td><td>~320</td></tr>
+<tr><td>Worst case, 75 ft</td><td>34 A</td><td>17 A</td></tr>
+<tr><td>Supply</td><td>LRS-350-12</td><td>LRS-350-24</td></tr>
+<tr><td>Feeds, 75 ft</td><td>6, every 5 m</td><td>4, every 10 m</td></tr>
+<tr><td>Feed wire</td><td>14 and 12 AWG</td><td>14 AWG</td></tr>
+<tr><td>Fuse per feed</td><td>10 A</td><td>7.5 A</td></tr>
+<tr><td>Buck input</td><td>12 V</td><td>24 V (needs 36 V+ rating)</td></tr>
+</tbody>
+</table>
+<p style="margin-top:12px">Data wiring, level shifter, GPIO16 and the ESP-NOW mesh stay the same. Frame rate improves too: 320 RGBW pixels refresh at about 75 fps on one pin.</p>
+</div>
+</div></section>
+
+<section class="band"><div class="wrap">
+<h2>Power budget: one 14.6 A supply per reindeer, capped at 12 A</h2>
+<p>At 18 W/m the strip draws about 0.75 A per metre with every channel at 100%. Real animations average 30 to 50%, so even a 75 ft reindeer typically pulls 5 to 9 A. The 12 A firmware cap only matters for full white on reindeer longer than about 52 ft, where it dims the outline to about 70%.</p>
+<div class="scroll">
+<table class="stack">
+<thead><tr><th>Section</th><th class="n">Length</th><th class="n">Pixels</th><th class="n">Worst case</th><th class="n">Typical</th><th>Supply</th></tr></thead>
+<tbody>
+<tr><td data-l="Section">One reindeer, 50 ft</td><td class="n" data-l="Length">15.2 m</td><td class="n" data-l="Pixels">213</td><td class="n" data-l="Worst case">274 W / 11.4 A</td><td class="n" data-l="Typical">3 to 6 A</td><td data-l="Supply">1 × LRS-350-24</td></tr>
+<tr><td data-l="Section">One reindeer, 75 ft</td><td class="n" data-l="Length">22.9 m</td><td class="n" data-l="Pixels">320</td><td class="n" data-l="Worst case">411 W / 17.1 A</td><td class="n" data-l="Typical">5 to 9 A</td><td data-l="Supply">1 × LRS-350-24, capped</td></tr>
+</tbody>
+<tfoot><tr><td data-l="Section">4 reindeer</td><td class="n" data-l="Length">61 to 91 m</td><td class="n" data-l="Pixels">852 to 1,280</td><td class="n" data-l="Worst case">1.1 to 1.6 kW</td><td class="n" data-l="Typical">14 to 34 A</td><td data-l="Supply">4 supplies</td></tr></tfoot>
+</table>
+</div>
+<p class="tag" style="margin-top:8px">Wall power: with the 12 A caps, all four modules together draw at most about 1.2 kW, roughly 11 A at 120 V. Split them across two outdoor GFCI circuits if you can.</p>
+<div class="note"><b>Firmware:</b> the node already caps each module at 12 A (<code>MAX_MILLIAMPS = 12000</code>). Its per-channel estimate (16 mA) was written for 12 V strip; the 24 V FCOB strip draws about 13 mA per channel, so today the cap is conservative and lands near 10 A. Changing <code>MA_PER_CHANNEL</code> to 13 makes it exact. That is a one-line change and an OTA update from the Pi, done only when you OK it. For true full white on a 75 ft reindeer, use an LRS-600-24 instead, or two LRS-350-24s each feeding half the strip.</div>
+</div></section>
+
+<section class="band"><div class="wrap cols">
+<div>
+<h2>Power injection rules</h2>
+<ol>
+<li><b>Feed at the start, every 10 m, and the far end.</b> 50 ft gets 3 feeds (0, 10 m, end); 75 ft gets 4 (0, 10, 20 m, end). Without this, whites turn warm toward the end.</li>
+<li><b>Put the box in the middle.</b> Mount the supply behind the centre of the cutout so feeds radiate out and stay short.</li>
+<li><b>Feed wire:</b> 14 AWG for feeds up to about 8 m from the supply keeps drop under 1 V (4%) at 7.5 A.</li>
+<li><b>Fuse each feed</b> with a 7.5 A inline ATC blade fuse at the supply end.</li>
+<li><b>Never mix 12 V and 24 V parts.</b> A 24 V strip on 12 V barely lights; a 12 V strip on 24 V burns out. Label the boxes.</li>
+<li><b>Don't feed across reindeer.</b> Each supply only feeds its own strip. Cut +24 V between sections from different supplies; keep ground and data connected.</li>
+<li><b>Connect at the copper pads</b> by solder or a solderable pigtail, then seal with adhesive heat shrink or silicone.</li>
+</ol>
+</div>
+<div>
+<h2>Data line and ground</h2>
+<ul>
+<li><b>Shared ground is required.</b> Tie ESP32 GND, buck GND, shifter GND, supply V− and strip GND together.</li>
+<li><b>Level shift 3.3 V to 5 V</b> with a 74AHCT125 powered from the 5 V buck, as now.</li>
+<li><b>330 Ω resistor</b> in series on data, close to the shifter output.</li>
+<li><b>Keep ESP32 to first pixel under about 3 m.</b> Run data and ground as a twisted pair.</li>
+<li><b>Buck converter:</b> pick one rated for at least 36 V input, such as an LM2596 module or a sealed 24 V to 5 V 3 A converter. MP1584 boards (28 V max) are too close to the limit.</li>
+<li><b>Never put 24 V on the ESP32.</b> Power it from the buck's 5 V into the 5V/VIN pin. Don't plug USB in at the same time unless your board has a protection diode.</li>
+<li><b>Capacitor at DIN</b> must be rated 35 V or more (the 25 V parts from the 12 V plan are not enough).</li>
+</ul>
+</div>
+</div></section>
+
+<section class="band"><div class="wrap">
+<h2>Shopping list for four reindeer at up to 75 ft (about $1,450)</h2>
+<p class="tag">Sized for 75 ft each (5 reels per reindeer, a little spare). If all four are 50 ft, buy 16 reels (4 each) instead, about $1,270. Strip and supply prices checked December 2026; the rest are typical estimates and will move.</p>
+<div class="scroll">
+<table class="stack">
+<thead><tr><th>Item</th><th class="n">Qty</th><th class="n">Each</th><th class="n">Total</th><th>Where</th></tr></thead>
+<tbody id="shop"></tbody>
+<tfoot><tr><td data-l="Item">Estimated total</td><td></td><td></td><td class="n" id="tot" data-l="Total"></td><td></td></tr></tfoot>
+</table>
+</div>
+</div></section>
+
+<section class="band"><div class="wrap cols">
+<div>
+<h2>Build order</h2>
+<ol>
+<li>Bench test with the reel you have: 24 V supply, buck, shifter, ESP32. On the dashboard set 70 pixels and WRGB, then press Identify.</li>
+<li>Lay the strip on the cutout, cut only on the 71 mm marks, and plan where the 10 m feeds land.</li>
+<li>Solder feeds and data, seal every joint, then mount with clips. Adhesive alone won't hold on painted plywood in the cold.</li>
+<li>Mount the supply and electronics in a weatherproof box, off the ground, cables entering from below with drip loops. Plug into a GFCI outlet.</li>
+<li>Set pixel count and order per reindeer on the dashboard, test full white for a few minutes and feel joints and wires for heat.</li>
+</ol>
+</div>
+<div>
+<h2>Outdoor notes</h2>
+<ul>
+<li>LRS supplies are indoor-rated. Keep them in a closed, vented box, or use a Mean Well HLG-320H-24A (IP65, roughly $95) instead.</li>
+<li>IP66 strip has a silicone coating: fine on a vertical cutout or under eaves. IP67 sleeve handles standing water and snow.</li>
+<li>Seal cut ends with end caps filled with neutral-cure silicone.</li>
+<li>The reel you bought is IP30. Keep it for bench tests or indoor use.</li>
+<li>Low-voltage DC runs are safer to handle outside, but the 120 V side must stay in the box and on a GFCI.</li>
+</ul>
+</div>
+</div></section>
+
+<script>
+{
+const items=[
+["BTF-LIGHTING FCOB WS2814 24 V RGBW 3000 K, 5 m, IP66",20,44.99,"https://www.amazon.com/s?k=BTF-LIGHTING+FCOB+WS2814+24V+RGBW+IP66","Amazon, $44.99 per reel, checked"],
+["Mean Well LRS-350-24 (24 V 14.6 A)",4,34.81,"https://trcelectronics.com/products/mean-well-lrs-350-24","TRC Electronics, checked"],
+["Weatherproof enclosure with cable glands, about 8×6×4 in",4,20,"https://www.amazon.com/s?k=weatherproof+junction+box+cable+gland+8x6x4","Amazon or hardware store"],
+["LM2596 buck converter, 40 V in, 5 V out (5-pack)",1,12,"https://www.amazon.com/s?k=LM2596+buck+converter+module","Amazon"],
+["SN74AHCT125N level shifter",4,1.5,"https://www.adafruit.com/product/1787","Adafruit #1787"],
+["330 Ω resistors and 1000 µF 35 V capacitors, small kit",1,10,"https://www.amazon.com/s?k=resistor+electrolytic+capacitor+assortment+kit","Amazon"],
+["14 AWG 2-conductor outdoor wire, 100 ft",3,45,"https://www.amazon.com/s?k=14+AWG+2+conductor+outdoor+low+voltage+wire+100ft","Amazon or hardware store"],
+["IP67 3-pin waterproof LED connector pigtails, 10 pairs",2,14,"https://www.amazon.com/s?k=3+pin+waterproof+LED+connector+pigtail","Amazon"],
+["Inline ATC fuse holders (14 AWG) with 7.5 A fuses, 10-pack",2,14,"https://www.amazon.com/s?k=inline+ATC+fuse+holder+14+AWG","Amazon"],
+["WAGO 221 lever connector assortment",1,20,"https://www.amazon.com/s?k=WAGO+221+assortment","Amazon or hardware store"],
+["Adhesive-lined heat shrink plus neutral-cure clear silicone",2,18,"https://www.amazon.com/s?k=adhesive+lined+heat+shrink+kit","Amazon"],
+["LED strip mounting clips for 10 mm strip, 100-pack",5,10,"https://www.amazon.com/s?k=LED+strip+mounting+clips+10mm","Amazon"],
+["ESP32 boards (you already have these)",0,0,"",""]
+];
+const f=n=>"$"+n.toFixed(n%1?2:0);
+const esc=s=>s.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+let t=0;
+document.getElementById("shop").innerHTML=items.map(([n,q,p,u,w])=>{t+=q*p;return `<tr><td data-l="Item">${esc(n)}</td><td class="n" data-l="Qty">${q||"–"}</td><td class="n" data-l="Each">${p?f(p):"–"}</td><td class="n" data-l="Total">${q?f(q*p):"–"}</td><td data-l="Where">${u?`<a href="${esc(u)}">${esc(w)}</a>`:"Already owned"}</td></tr>`}).join("");
+document.getElementById("tot").textContent="~"+f(Math.round(t));
+let g="";for(let x=350;x<950;x+=11){g+=`<rect x="${x.toFixed(1)}" y="268" width="9" height="10" rx="1" fill="var(--brick)" opacity=".75"/>`}
+document.getElementById("px").innerHTML=g;
+const xm=m=>348+m/22.9*(930-348);
+document.getElementById("feeds").innerHTML=[0,10,20,22.9].map(m=>{const x=xm(m);return `
+<line x1="${x}" y1="80" x2="${x}" y2="262" stroke="var(--brick)" stroke-width="3"/>
+<line x1="${x+10}" y1="118" x2="${x+10}" y2="262" stroke="var(--ink)" stroke-width="3"/>
+<rect x="${x-8}" y="160" width="16" height="34" rx="3" fill="var(--panel)" stroke="var(--brick)" stroke-width="2"/>`}).join("");
+document.getElementById("joints").innerHTML=[5,10,15,20].map(m=>`<line x1="${xm(m)+5}" y1="254" x2="${xm(m)+5}" y2="292" stroke="var(--ink)" stroke-width="2" stroke-dasharray="4 3"/>`).join("");
+}
+</script>
+</body></html>

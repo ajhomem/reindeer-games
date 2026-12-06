@@ -1,0 +1,16 @@
+# Secrets: firmware update key (see firmware/ota_key.example.h)
+ota_key.h
+ota_key.txt
+
+# Per-install state written by the Pi controller
+pi/nodes.json
+pi/schedule.json
+pi/firmware/
+*.bak*
+
+# Build output
+*.bin
+*.elf
+build/
+__pycache__/
+*.pyc
