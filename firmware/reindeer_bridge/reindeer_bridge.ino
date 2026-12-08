@@ -49,6 +49,15 @@
 //        the pixel map a node uses (n = anchors, 0 = none), every 10 s
 //   {"t":"scn","mac":"..","s":123,"total":420,"d":[0,140,0],"rpx":70,"r":[140,70,0]}
 //        the scene share and reins a node uses, every 10 s and after a change
+//   {"t":"diag","mac":"..","rst":15,"crumb":0,"boots":12,"heap":180,"minheap":170,
+//        "loopms":24,"sendfail":0,"lost":1,"nobeacon":0}
+//        a node's health, every 30 s: reset reason of its last start
+//        (esp_reset_reason_t), loop step it was stuck in (DIAG_*), starts,
+//        free heap KB, longest loop pass, refused sends, bridge beacon losses
+//   ("bridge" also carries "rst", the bridge's own reset reason)
+//   {"t":"crash","mac":"..","boots":3,"task":"wifi","pc":1074000000,"cause":0,"corrupt":0,
+//        "elf":"1a2b3c4d","bt":[...]}
+//        crash snapshot a node saved to flash at its last crash or watchdog reset
 //   {"t":"err","msg":".."}                               bad command
 
 #include <WiFi.h>
@@ -117,7 +126,9 @@ void onRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
                 (h->type == MSG_OTA_REQ && len == sizeof(OtaReqMsg)) ||
                 (h->type == MSG_INFO && len == sizeof(InfoMsg)) ||
                 (h->type == MSG_MAPST && len == sizeof(MapStMsg)) ||
-                (h->type == MSG_SCENEST && len == sizeof(SceneMsg));
+                (h->type == MSG_SCENEST && len == sizeof(SceneMsg)) ||
+                (h->type == MSG_DIAG && len == sizeof(DiagMsg)) ||
+                (h->type == MSG_CRASH && len == sizeof(CrashMsg));
   if (!wanted) return;
   if (seenCache.seen(*h, millis())) return;  // a relayed copy of one we already have
   Rx r;
@@ -162,8 +173,8 @@ void printInfo(const uint8_t *mac, const char *build, uint8_t oerr, uint8_t ocou
 void printOwnInfo() { printInfo(myMac, FW_BUILD, otaState.err, otaState.count, true); }
 
 void printBridge() {
-  Serial.printf("{\"t\":\"bridge\",\"mac\":\"%s\",\"fw\":%d,\"ch\":%d,\"lr\":%d}\n",
-                macStr(myMac).c_str(), RD_VERSION, RD_CHANNEL, RD_LONG_RANGE ? 1 : 0);
+  Serial.printf("{\"t\":\"bridge\",\"mac\":\"%s\",\"fw\":%d,\"ch\":%d,\"lr\":%d,\"rst\":%d}\n",
+                macStr(myMac).c_str(), RD_VERSION, RD_CHANNEL, RD_LONG_RANGE ? 1 : 0, (int)esp_reset_reason());
 }
 
 void printStatus(const Rx &r) {
@@ -301,7 +312,7 @@ void handleLine(String line) {
     SetMsg m = {};
     m.seq = ++seq;
     long v;
-    if ((v = field(args, "on")) >= 0) { m.mask |= F_ON; m.st.on = v ? 1 : 0; }
+    if ((v = field(args, "on")) >= 0) { m.mask |= F_ON; m.st.on = (v & SET_SWEEP) ? (uint8_t)constrain(v, 0, 255) : (v ? 1 : 0); }  // >= 128 = sweep on
     long r = field(args, "r"), g = field(args, "g"), b = field(args, "b"), w = field(args, "w");
     if (r >= 0 || g >= 0 || b >= 0 || w >= 0) {
       m.mask |= F_COLOR;
@@ -450,6 +461,23 @@ void loop() {
       Serial.printf("{\"t\":\"scn\",\"mac\":\"%s\",\"s\":%u,\"total\":%u,\"d\":[%u,%u,%u],\"rpx\":%u,\"r\":[%u,%u,%u]}\n",
                     macStr(h.src).c_str(), c.session, c.total, c.deer.off, c.deer.len, c.deer.rev, c.reinsPx,
                     c.reins.off, c.reins.len, c.reins.rev);
+    } else if (h.type == MSG_DIAG) {
+      const DiagMsg &m = *(const DiagMsg *)r.data;
+      Serial.printf("{\"t\":\"diag\",\"mac\":\"%s\",\"rst\":%u,\"crumb\":%u,\"boots\":%u,\"heap\":%u,\"minheap\":%u,"
+                    "\"loopms\":%u,\"sendfail\":%u,\"lost\":%u,\"nobeacon\":%u}\n",
+                    macStr(h.src).c_str(), m.reset, m.crumb, m.boots, m.heapKb, m.minHeapKb, m.maxLoopMs,
+                    m.sendFails, m.linkLost, m.noBeaconS);
+    } else if (h.type == MSG_CRASH) {
+      const CrashMsg &m = *(const CrashMsg *)r.data;
+      char task[17] = {0};
+      memcpy(task, m.task, 16);
+      for (char *p = task; *p; p++) if (*p == '"' || *p == '\\' || *p < 32) *p = '?';
+      Serial.printf("{\"t\":\"crash\",\"mac\":\"%s\",\"boots\":%u,\"task\":\"%s\",\"pc\":%lu,\"cause\":%lu,"
+                    "\"corrupt\":%u,\"elf\":\"%02x%02x%02x%02x\",\"bt\":[",
+                    macStr(h.src).c_str(), m.boots, task, (unsigned long)m.pc, (unsigned long)m.cause, m.corrupted,
+                    m.elf[0], m.elf[1], m.elf[2], m.elf[3]);
+      for (uint8_t i = 0; i < m.depth && i < RD_CRASH_BT; i++) Serial.printf(i ? ",%lu" : "%lu", (unsigned long)m.bt[i]);
+      Serial.println("]}");
     }
   }
 

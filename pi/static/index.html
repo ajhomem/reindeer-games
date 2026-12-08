@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Reindeer Lights</title>
+<!-- dashboard build dash_2026-12-07_2055 (sweep-on timers) on dash_2026-12-07_2020: tuned for the Hosyond 7" DSI touchscreen, 800x480, 5-point capacitive -->
 <style>
 :root{
   --bg:#0f1214;--panel:#191e22;--panel2:#22292e;--line:#2e373d;--ink:#eef2f4;--mute:#93a1aa;
@@ -140,13 +141,27 @@ input[type=range]::-moz-range-thumb{width:30px;height:30px;border-radius:50%;bac
 .map svg .deer{fill:none;stroke:#8a979f;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
 .map svg .trail{fill:none;stroke:var(--accent);stroke-width:2;opacity:.45}
 .map svg text{font:bold 11px system-ui,"Segoe UI",Roboto,sans-serif;fill:#111;pointer-events:none}
+.map svg .deer,.map svg .trail,.map svg circle{vector-effect:non-scaling-stroke}
+.mapwrap{position:relative;min-width:0;min-height:0}
+.mzoom{position:absolute;left:8px;bottom:8px;display:flex;gap:6px;align-items:center}
+.mzoom button{min-height:44px;min-width:48px;padding:0 10px;font-size:20px;font-weight:700;background:rgba(20,24,28,.85)}
+.mzoom span{font-size:13px;color:var(--muted);background:rgba(20,24,28,.85);padding:4px 6px;border-radius:6px}
 .mside{display:flex;flex-direction:column;gap:8px;min-height:0;overflow-y:auto}
 .mside .big{font-size:20px;font-weight:700}
 .mside .note{padding:0}
 .msizes,.mmodes{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.msizes{grid-template-columns:1fr 1fr 1fr;gap:6px}
+.msizes button{min-height:44px;padding:2px 4px;font-size:14px;line-height:1.15}
+.msizes button small{display:block;font-size:12px;opacity:.75}
+.map svg circle[data-j]{stroke:#fff}  /* joined dot when the labels are hidden */
 .mmodes button{min-height:40px;padding:0 6px;font-size:15px}
+.mexp{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.mexp button{min-height:44px;padding:0 4px;font-size:16px}
 .macts{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .macts button{min-height:40px;padding:0 4px;font-size:14px;line-height:1.1}
+.mgo{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.mgo button{min-height:48px;padding:0 6px}
+.mstack{display:flex;flex-direction:column;gap:8px}
 
 /* schedule */
 .sch{flex:1;overflow-y:auto;padding:8px 10px;display:flex;flex-direction:column;gap:6px;min-height:0}
@@ -156,16 +171,26 @@ input[type=range]::-moz-range-thumb{width:30px;height:30px;border-radius:50%;bac
 .srow .wh{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .srow .st{font-size:13px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .srow .tgl{grid-row:1/3;grid-column:3}
-.sed{flex:1;display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:8px 12px;min-height:0;overflow-y:auto}
-.sed .col{gap:6px}
+.sed{flex:1;display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:6px 12px;min-height:0;overflow-y:auto;align-items:start}
+.sed .col{gap:5px}
+.sed .col>*{flex:none}
+.sed .lbl{margin-top:0}
+.sed .tline{display:grid;grid-template-columns:repeat(3,1fr) auto repeat(3,1fr);gap:4px;align-items:center}
+.sed .tline button{min-height:44px;padding:0}
+.sed .tline .big{min-width:72px;font-size:24px}
+.sed .fxs{grid-template-columns:repeat(3,1fr);gap:5px}
+.sed .presets{grid-template-columns:repeat(10,1fr);gap:4px}
+.sed .sls{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px}
+.sed .sls input[type=range]{height:40px}
 .sed .line{display:flex;gap:5px;align-items:center;flex-wrap:wrap}
-.sed .line button{min-height:42px;padding:0 10px}
+.sed .line button{min-height:44px;padding:0 10px}
 .sed .big{font-size:26px;font-weight:700;min-width:80px;text-align:center;font-variant-numeric:tabular-nums}
 .sed .md{min-width:64px;text-align:center;font-weight:700}
+.sed [data-sdt]{min-width:44px;padding:0}
 .sed .days button{min-width:0;flex:1;padding:0}
-.sed .fxs button{min-height:40px}
-.sed .presets button{min-height:36px}
-.sed .chips button{min-height:38px;padding:0 10px;font-size:14px}
+.sed .fxs button{min-height:44px;padding:0 4px}
+.sed .presets button{min-height:40px}
+.sed .chips button{min-height:44px;min-width:52px;padding:0 10px;font-size:14px}
 /* scene chain: reindeer, reins and sleigh as one line */
 .scene{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:10px;padding:8px 10px;min-height:0}
 .scmain{display:flex;flex-direction:column;gap:8px;min-height:0}
@@ -185,7 +210,7 @@ input[type=range]::-moz-range-thumb{width:30px;height:30px;border-radius:50%;bac
 .scside .pxrow button{min-height:42px;padding:0 8px;flex:1}
 .scside .pxrow .num{min-width:50px;font-size:20px}
 .scadd{display:grid;grid-template-columns:1fr 1fr;gap:6px}
-.scadd button{min-height:42px;padding:0 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.scadd button{min-height:44px;padding:0 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style>
 </head>
 <body>
@@ -272,6 +297,7 @@ input[type=range]::-moz-range-thumb{width:30px;height:30px;border-radius:50%;bac
       <div class="fwf"><div><b>Bridge firmware</b><span id="fwBridge">none uploaded</span></div><label>Upload .bin<input type="file" accept=".bin" id="fwUpB"></label></div>
     </div>
     <div id="fwList"></div>
+    <div class="note">Dashboard build dash_2026-12-07_2055 (touch layout for the 7" 800x480 screen, sweep-on timers).</div>
     <div class="note">Upload from a computer's browser at this page's address: in Arduino use Sketch › Export Compiled Binary and pick the <b>.ino.bin</b> file (not bootloader or merged). A reindeer keeps its lights running while the update arrives, then restarts. New firmware that can't reach the controller within 3 minutes switches back to the old one by itself.</div>
   </div>
 </div>
@@ -283,7 +309,10 @@ input[type=range]::-moz-range-thumb{width:30px;height:30px;border-radius:50%;bac
     <h1 id="mapTitle">Map</h1>
   </div>
   <div class="map">
-    <svg id="mapSvg" viewBox="0 0 400 300" preserveAspectRatio="xMidYMid meet"></svg>
+    <div class="mapwrap">
+      <svg id="mapSvg" viewBox="0 0 400 300" preserveAspectRatio="xMidYMid meet"></svg>
+      <div class="mzoom"><button id="mzOut" aria-label="Zoom out">&minus;</button><button id="mzIn" aria-label="Zoom in">+</button><span id="mzLvl" hidden></span></div>
+    </div>
     <div class="mside" id="mapSide"></div>
   </div>
 </div>
@@ -338,6 +367,29 @@ input[type=range]::-moz-range-thumb{width:30px;height:30px;border-radius:50%;bac
 const $ = id => document.getElementById(id);
 if (new URLSearchParams(location.search).has("kiosk")) document.body.classList.add("kiosk");
 document.addEventListener("contextmenu", e => e.preventDefault());
+// Touch-optimized for the 7" 800x480 DSI screen. labwc sends its touches as mouse
+// clicks (mouse emulation), and a mouse drag can't swipe-scroll a list, so let a
+// finger drag scroll whichever panel it starts on. A drag doesn't count as a tap.
+(()=>{
+  let d = null;
+  const scroller = t => { for(let el=t; el && el!==document.body; el=el.parentElement){
+    const o = getComputedStyle(el).overflowY; if((o==="auto"||o==="scroll") && el.scrollHeight>el.clientHeight+2) return el; } return null; };
+  document.addEventListener("pointerdown", e=>{
+    d = null;
+    if(e.pointerType!=="mouse" || e.button!==0 || e.target.closest("input,svg,canvas")) return;
+    const el = scroller(e.target); if(el) d = {el, y:e.clientY, top:el.scrollTop, moved:false};
+  }, true);
+  document.addEventListener("pointermove", e=>{
+    if(!d || !(e.buttons&1)) return; const dy = e.clientY-d.y;
+    if(!d.moved && Math.abs(dy)<10) return;
+    d.moved = true; d.el.scrollTop = d.top-dy;
+  }, true);
+  document.addEventListener("pointerup", ()=>{
+    if(d && d.moved){ const stop = ev=>{ ev.stopPropagation(); ev.preventDefault(); };
+      window.addEventListener("click", stop, true); setTimeout(()=>window.removeEventListener("click", stop, true), 60); }
+    d = null;
+  }, true);
+})();
 
 let S = {bridge: {}, nodes: [], fx: [], orders: []};
 let cur = null;          // mac shown in the sheet, or "*" for all
@@ -715,16 +767,25 @@ function mapLight(){ // light section M.i on the strip, or nothing
   const sec = M.phase==="tap" ? mapSections(M.px,M.size)[M.i] : null;
   cmd({cmd:"maptest", mac:M.mac, start:sec?sec[0]:0, n:sec?sec[1]:0, hold:90});
 }
+// Section sizes on offer. 1-3 px is slow to set up but follows the cutout
+// closely; the reindeer holds up to 384 sections.
+const MAP_SIZES = [1,2,3,5,10,15,20,30,50], MAP_MAX_SECTIONS = 384;
+const fineMap = () => M && M.size <= 3;
 $("dMap").onclick = ()=>{
   const n = sheetNode(); if(!n || !n.px) return toast("Reindeer not reporting its pixel count yet");
-  const px = n.px, sizes = [5,10,15,20,30,50].filter(s=>Math.ceil(px/s)<=96);
-  const size = sizes.find(s=>Math.ceil(px/s)<=30) || sizes[sizes.length-1] || 50;
+  const px = n.px, sizes = MAP_SIZES.filter(s=>Math.ceil(px/s)<=MAP_MAX_SECTIONS);
+  const size = (n.map && n.map.size) || sizes.find(s=>Math.ceil(px/s)<=30) || sizes[sizes.length-1] || 50;
   M = {mac:n.mac, phase: n.map ? "done" : "intro", px, size, taps:[], i:0, edit:null, hist:[]};
+  Z.k = 1; zoomApply(false);
   $("mapSheet").classList.add("open"); renderMap();
   if(M.phase==="done") mapPreview();
 };
 $("mapBack").onclick = ()=>{
   if(M && M.phase==="tap"){ M.phase = "intro"; mapLight(); renderMap(); return; }
+  if(M && (M.phase==="cam" || M.phase==="camok")){
+    if((S.cam||{}).state==="scanning") cmd({cmd:"camstop"});
+    M.phase = M.phase==="camok" ? "cam" : "intro"; renderMap(); return;
+  }
   if(M) cmd({cmd:"maptest", mac:M.mac, n:0});
   if(M && M.prev) cmd({cmd:"set", mac:M.mac, ...M.prev});
   M = null; $("mapSheet").classList.remove("open");
@@ -733,6 +794,7 @@ $("mapBack").onclick = ()=>{
 function mapDots(taps, us){
   // Dots in strip order, joined by a faint line; numbers are section numbers
   let trail = "", dots = "", seen = new Map();
+  const small = taps.length > 60 || (M && Math.ceil(M.px/M.size) > 60);  // many sections: small dots, no numbers, joined dots ringed white
   taps.forEach((t,i)=>{ if(t) trail += (trail?" L":"M")+(t[0]*400).toFixed(1)+" "+(t[1]*300).toFixed(1); });
   taps.forEach((t,i)=>{
     if(!t) return;
@@ -740,12 +802,13 @@ function mapDots(taps, us){
     const col = us && us[i]!=null ? dotColor(us[i]) : "var(--accent)";
     if(seen.has(k)){ seen.get(k).push(i+1); return; }
     seen.set(k,[i+1]);
-    dots += `<circle cx="${x}" cy="${y}" r="9" data-c="${k}" ${us && us[i]!=null ? `data-u="${us[i]}"` : ""} fill="${col}" stroke="#111" stroke-width="1.5"/><text x="${x}" y="${y+4}" text-anchor="middle" data-k="${k}"></text>`;
+    dots += `<circle cx="${x}" cy="${y}" r="${(small?4:9)/Z.k}" data-c="${k}" ${us && us[i]!=null ? `data-u="${us[i]}"` : ""} fill="${col}" stroke="#111" stroke-width="1.5"/><text x="${x}" y="${y+4/Z.k}" style="font-size:${11/Z.k}px" text-anchor="middle" data-k="${k}"></text>`;
   });
   // label each dot with its section numbers ("3" or "3+6" for folded parts)
   for(const [k,nums] of seen){
-    const label = nums.length>2 ? nums[0]+"+"+(nums.length-1) : nums.join("+");
-    if(label.length>2) dots = dots.replace(`r="9" data-c="${k}"`, `r="${5+label.length*3}" data-c="${k}"`);
+    const label = small ? "" : nums.length>2 ? nums[0]+"+"+(nums.length-1) : nums.join("+");
+    if(small && nums.length>1) dots = dots.replace(`r="${4/Z.k}" data-c="${k}" `, `r="${6/Z.k}" data-c="${k}" data-j="1" `);
+    else if(label.length>2) dots = dots.replace(`r="${9/Z.k}" data-c="${k}"`, `r="${(5+label.length*3)/Z.k}" data-c="${k}"`);
     dots = dots.replace(`data-k="${k}"></text>`, `>${label}</text>`);
   }
   return `${trail?`<path class="trail" d="${trail}"/>`:""}${dots}`;
@@ -853,19 +916,22 @@ function renderMap(){
   const n = mapNode(); if(!n){ $("mapBack").onclick(); return; }
   $("mapTitle").textContent = "Map " + (n.name||n.mac);
   const secs = mapSections(M.px, M.size);
-  let side = "", svg = DEER;
+  let side = "", svg = mapPic();
   if(M.phase==="intro"){
-    const sizes = [5,10,15,20,30,50].filter(s=>Math.ceil(M.px/s)<=96);
+    const sizes = MAP_SIZES.filter(s=>Math.ceil(M.px/s)<=MAP_MAX_SECTIONS);
     side = `<div class="big">Map the strip</div>
       <div class="note">The strip lights up one section at a time. Tap where that lit section sits on the reindeer. If two parts of the strip lie on top of each other, tap the same dot for both and they will light the same.</div>
       <div class="lbl"><span>Section size</span><span>${M.px} px</span></div>
-      <div class="msizes">${sizes.map(s=>`<button data-size="${s}" class="${s===M.size?"sel":""}">${s} px · ${Math.ceil(M.px/s)} taps</button>`).join("")}</div>
-      <button class="primary" id="mapStart" ${n.online?"":"disabled"}>${n.online?"Start":"Reindeer offline"}</button>`;
+      <div class="msizes">${sizes.map(s=>`<button data-size="${s}" class="${s===M.size?"sel":""}">${s} px<small>${Math.ceil(M.px/s)} taps</small></button>`).join("")}</div>
+      <div class="${(S.cam||{}).have?"mgo":"mstack"}"><button class="primary" id="mapStart" ${n.online?"":"disabled"}>${n.online?"Start":"Reindeer offline"}</button>
+      ${camIntro(n)}</div>`;
+  } else if(M.phase==="cam" || M.phase==="camok"){
+    [svg, side] = camRender(n, secs);
   } else if(M.phase==="tap"){
     const [st,cnt] = secs[M.i];
     svg += mapDots(M.taps.slice(0,M.i));
     side = `<div class="big">Section ${M.i+1} of ${secs.length}</div>
-      <div class="note">Pixels ${st+1} to ${st+cnt} are lit white. Tap where they are on the reindeer. A tap near an earlier dot lands on it. Drag a dot to move it.</div>
+      <div class="note">${cnt>1 ? `Pixels ${st+1} to ${st+cnt} are` : `Pixel ${st+1} is`} lit white. Tap where ${cnt>1?"they are":"it is"} on the reindeer. A tap near an earlier dot lands on it. Drag a dot to move it.${fineMap()?" Pinch or use + to zoom, drag empty space to look around.":""}</div>
       <div class="prog"><i style="width:${Math.round(100*M.i/secs.length)}%"></i></div>
       <button id="mapHidden">Not on the reindeer (keep dark)</button>
       <button id="mapUndo" ${M.i?"":"disabled"}>Undo last tap</button>
@@ -881,7 +947,99 @@ function renderMap(){
       <div class="macts"><button id="mapUndoEdit" ${M.hist&&M.hist.length?"":"disabled"}>Undo</button><button id="mapTry" class="${M.anim?"sel":""}">${M.anim?"Stop animation":"Test animation"}</button><button id="mapRedo">Map again</button><button id="mapClear">Remove map</button></div>`;
   }
   setHTML("mapSvg", svg); setHTML("mapSide", side);
+  if(M.phase==="cam"){ setHTML("camDots", camDots(camPts())); camLoop(); }
   drawBg();
+}
+
+// ---- camera mapping: a webcam on the Pi watches each section light up ----
+// The Pi lights one section at a time (everything else dark) and finds the
+// bright spot in the camera picture. The spots become the taps, cropped to a
+// box around this reindeer, so the rest (modes, dragging dots) works as usual.
+const CAM_BOX = [0, 37.5, 400, 225];  // where the 16:9 camera picture sits in the 400x300 picture
+const camPt = p => [CAM_BOX[0]+p[0]*CAM_BOX[2], CAM_BOX[1]+p[1]*CAM_BOX[3]];
+function camPic(mp){  // the scan's picture behind a camera-made map, cropped like the taps
+  const c = mp.cam.crop, w = 400/c[2], h = 300/c[3];
+  return `<image href="/api/cam/map?mac=${encodeURIComponent(M.mac)}&amp;v=${mp.cam.v}" x="${(-c[0]*w).toFixed(1)}" y="${(-c[1]*h).toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" preserveAspectRatio="none" opacity=".6"/>`;
+}
+function mapPic(){ const mp = (mapNode()||{}).map; return M && M.phase==="done" && mp && mp.cam ? camPic(mp) : DEER; }
+function camPts(){ const c = S.cam||{}; return c.mac===M.mac && c.state==="scanning" && c.pts ? c.pts : []; }
+function camDots(pts){
+  return pts.map(p=>{ if(!p) return ""; const [x,y] = camPt(p);
+    return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.5" fill="var(--accent)" stroke="#111" stroke-width="1"/>`; }).join("");
+}
+function camIntro(n){
+  const c = S.cam||{};
+  if(!c.have) return `<div class="note">To map with a camera, plug a USB webcam into the Pi (${esc(c.why||"none found")}).</div>`;
+  return `<button id="camOpen" ${n.online?"":"disabled"}>Use camera</button>`;
+}
+function camRender(n, secs){
+  const c = S.cam||{}, mine = c.mac===M.mac;
+  if(M.phase==="camok"){
+    const r = c.result||{}, miss = (r.n||0)-(r.found||0);
+    const svg = `<image href="/api/cam/snap?v=${r.t}" x="${CAM_BOX[0]}" y="${CAM_BOX[1]}" width="${CAM_BOX[2]}" height="${CAM_BOX[3]}" opacity=".75"/>` + camDots(c.pts||[]);
+    return [svg, `<div class="big">Found ${r.found} of ${r.n}</div>
+      <div class="note">Each dot is where the camera saw a section light up.${miss?` ${miss} section${miss>1?"s weren't":" wasn't"} seen (hidden, or too dim) and will stay dark.`:""} After you save, the map screen works as usual: drag a dot to fix it, or try the effect directions.</div>
+      <button class="primary" id="camUse">Use this map</button>
+      <button id="camAgain">Scan again</button>`];
+  }
+  const svg = `<rect x="${CAM_BOX[0]}" y="${CAM_BOX[1]}" width="${CAM_BOX[2]}" height="${CAM_BOX[3]}" fill="#000"/><foreignObject x="${CAM_BOX[0]}" y="${CAM_BOX[1]}" width="${CAM_BOX[2]}" height="${CAM_BOX[3]}"><img id="camImg" xmlns="http://www.w3.org/1999/xhtml" alt="" style="width:${CAM_BOX[2]}px;height:${CAM_BOX[3]}px;display:block"/></foreignObject><g id="camDots"></g>`;
+  if(mine && c.state==="scanning")
+    return [svg, `<div class="big">Scanning ${Math.min((c.i||0)+1, c.n||0)} of ${c.n}</div>
+      <div class="note">${esc(c.msg||"")}. Keep the camera still. The other reindeer stay dark until the scan ends.</div>
+      <div class="prog"><i style="width:${Math.round(100*(c.i||0)/(c.n||1))}%"></i></div>
+      <button id="camStop">Stop scan</button>`];
+  const e = c.exp, mins = Math.max(1, Math.round(secs.length*0.8/60));
+  return [svg, `<div class="big">Map with the camera</div>
+    <div class="note">Aim the camera so all of ${esc(n.name||"the reindeer")} is in the picture, then keep it still (a tripod helps). Works best after dark. The ${secs.length} sections light up one at a time and the camera finds each one: about ${mins} min.</div>
+    ${mine && c.state==="failed" ? `<div class="note q-weak">${esc(c.msg)}</div>` : ""}
+    ${c.err ? `<div class="note q-weak">${esc(c.err)}</div>` : ""}
+    <div class="lbl"><span>Camera brightness</span><span>${e==null?"auto":"step "+(e+1)}</span></div>
+    <div class="mexp"><button data-exp="auto" class="${e==null?"sel":""}">Auto</button>${[0,1,2,3,4].map(i=>`<button data-exp="${i}" class="${e===i?"sel":""}">${i+1}</button>`).join("")}</div>
+    <div class="note">Auto is easiest for aiming. On auto the scan uses step ${(c.scanexp??2)+1}; pick a step to choose yourself: lower if lit pixels show as big blobs, higher if far ones are hard to see.</div>
+    <button class="primary" id="camScan" ${n.online?"":"disabled"}>${n.online?"Start scan":"Reindeer offline"}</button>`];
+}
+let camRun = false;
+async function camLoop(){  // live picture, about 6 a second, while the camera screen is open
+  if(camRun) return; camRun = true;
+  const pause = ms => new Promise(r=>setTimeout(r, ms));
+  try{
+    while(M && M.phase==="cam"){
+      try{
+        const r = await fetch("/api/cam.jpg?t="+Date.now(), {cache:"no-store"});
+        if(r.ok){
+          const u = URL.createObjectURL(await r.blob()), el = $("camImg");
+          if(el){ const old = el.dataset.u; el.src = u; el.dataset.u = u; if(old) URL.revokeObjectURL(old); }
+          else URL.revokeObjectURL(u);
+        } else await pause(1500);
+      }catch(_){ await pause(1500); }
+      await pause(120);
+    }
+  } finally { camRun = false; }
+}
+function camState(){  // on every update from the Pi while a camera screen is open
+  const c = S.cam||{};
+  if(M.phase==="cam" && c.mac===M.mac && c.state==="done" && c.result && c.result.t!==M.camSeen){
+    M.camSeen = c.result.t; M.phase = "camok";
+  }
+  renderMap();
+}
+function camClick(id, b){
+  const c = S.cam||{};
+  switch(id){
+    case "camOpen": M.phase = "cam"; M.camSeen = (c.result||{}).t; if(typeof zoomApply==="function"){ Z.k = 1; zoomApply(false); } return true;
+    case "camScan": cmd({cmd:"camscan", mac:M.mac, px:M.px, size:M.size}); return true;
+    case "camStop": cmd({cmd:"camstop"}); return true;
+    case "camAgain": M.phase = "cam"; return true;
+    case "camUse": {
+      const r = c.result; if(!r || r.mac!==M.mac) return true;
+      M.size = r.size; M.px = r.px; M.phase = "done"; M.edit = null; M.hist = [];
+      cmd({cmd:"mapsave", mac:M.mac, px:r.px, size:r.size, taps:r.taps, cam:1});
+      mapPreview(); toast("Map saved. Drag any dot that's off.");
+      return true;
+    }
+  }
+  if(b.dataset.exp){ cmd({cmd:"camexp", exp: b.dataset.exp==="auto" ? null : +b.dataset.exp}); return true; }
+  return false;
 }
 
 $("mapSide").addEventListener("click", e=>{
@@ -889,6 +1047,7 @@ $("mapSide").addEventListener("click", e=>{
   const n = mapNode();
   if(b.dataset.size){ M.size = +b.dataset.size; renderMap(); return; }
   if(b.dataset.mode){ cmd({cmd:"mapmode", mac:M.mac, mode:b.dataset.mode}); return; }
+  if(camClick(b.id, b)){ renderMap(); return; }
   switch(b.id){
     case "mapStart": M.phase="tap"; M.i=0; M.taps=[]; mapLight(); break;
     case "mapHidden": mapNext(null); return;
@@ -909,7 +1068,7 @@ function mapNext(t){
   if(M.i < secs.length){ mapLight(); renderMap(); return; }
   if(!M.taps.some(Boolean)){ toast("Tap at least one section"); M.i--; M.taps.length=M.i; renderMap(); return; }
   M.phase = "done"; M.edit = null; M.hist = []; mapLight(); mapPreview();
-  cmd({cmd:"mapsave", mac:M.mac, px:M.px, size:M.size, taps:M.taps});
+  cmd({cmd:"mapsave", mac:M.mac, px:M.px, size:M.size, taps:M.taps, cam:0});
   renderMap();
 }
 
@@ -917,6 +1076,51 @@ function mapNext(t){
 // every section tapped on that spot, so folded parts move together. Dropping
 // a dot on another one joins them.
 let drag = null;  // {key, taps, moved}
+// ---- zoom: +/- buttons, pinch with two fingers, drag empty space to pan.
+// Dots, snapping and outlines keep their size on screen, so zooming in
+// spreads close dots apart.
+const Z = {k:1, cx:200, cy:150}, ZMAX = 8;
+const ptrs = new Map();   // fingers on the picture
+let pan = null, pinch = null;
+function zoomScale(){  // screen px per picture unit
+  const r = $("mapSvg").getBoundingClientRect();
+  return Math.min(r.width/400, r.height/300) * Z.k;
+}
+function zoomApply(redraw){
+  Z.k = Math.min(ZMAX, Math.max(1, Z.k));
+  const w = 400/Z.k, h = 300/Z.k;
+  Z.cx = Math.min(400-w/2, Math.max(w/2, Z.cx)); Z.cy = Math.min(300-h/2, Math.max(h/2, Z.cy));
+  $("mapSvg").setAttribute("viewBox", `${(Z.cx-w/2).toFixed(2)} ${(Z.cy-h/2).toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)}`);
+  const l = $("mzLvl"); l.hidden = Z.k <= 1.01; l.textContent = (Math.round(Z.k*10)/10) + "x";
+  $("mzOut").disabled = Z.k <= 1.01; $("mzIn").disabled = Z.k >= ZMAX - .01;
+  if(redraw && M) renderMap();
+}
+function zoomBy(f){ Z.k *= f; zoomApply(true); }
+$("mzIn").onclick = ()=>zoomBy(2);
+$("mzOut").onclick = ()=>zoomBy(.5);
+function pinchInfo(){
+  const [a,b] = [...ptrs.values()];
+  return {d: Math.hypot(a[0]-b[0], a[1]-b[1]) || 1, mx:(a[0]+b[0])/2, my:(a[1]+b[1])/2};
+}
+function pinchStart(){
+  if(drag){ mapHiliteEnd(); drag = null; }
+  pan = null;
+  const p = pinchInfo(), svg = $("mapSvg"), pt = svg.createSVGPoint(); pt.x = p.mx; pt.y = p.my;
+  const q = pt.matrixTransform(svg.getScreenCTM().inverse());
+  pinch = {d0:p.d, k0:Z.k, px:q.x, py:q.y};  // the picture point under the fingers stays there
+}
+function pinchMove(){
+  if(ptrs.size < 2) return;
+  const p = pinchInfo(), r = $("mapSvg").getBoundingClientRect();
+  Z.k = pinch.k0 * p.d / pinch.d0;
+  Z.k = Math.min(ZMAX, Math.max(1, Z.k));
+  const s = zoomScale();
+  // screen offset of the fingers from the picture's centre, in picture units
+  Z.cx = pinch.px - (p.mx - (r.left + r.width/2))/s;
+  Z.cy = pinch.py - (p.my - (r.top + r.height/2))/s;
+  zoomApply(false);
+}
+function capture(e){ try{ $("mapSvg").setPointerCapture(e.pointerId); }catch(_){} }
 function svgPt(e){
   const svg = $("mapSvg"), pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
   const p = pt.matrixTransform(svg.getScreenCTM().inverse());
@@ -927,29 +1131,45 @@ function mapTaps(){  // the dots on screen now (a copy that can be changed)
   if(M.phase==="tap") return M.taps.slice(0,M.i);
   const n = mapNode(); return M.edit || (n && n.map && n.map.taps) || [];
 }
-function nearDot(taps, x, y, skip){
-  let best = null, bd = 16;
+function nearDot(taps, x, y, skip, r){
+  let best = null, bd = r || 16;
   for(const t of taps){ if(!t || tkey(t)===skip) continue; const d = Math.hypot(t[0]*400-x, t[1]*300-y); if(d<bd){ bd=d; best=t; } }
   return best;
 }
 $("mapSvg").addEventListener("pointerdown", e=>{
   if(!M || (M.phase!=="tap" && M.phase!=="done")) return;
-  const [x,y] = svgPt(e), taps = mapTaps(), hit = nearDot(taps, x, y, null);
-  if(!hit) return;
+  ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+  if(ptrs.size === 2){ pinchStart(); return; }
+  if(ptrs.size > 2 || pinch) return;
+  const [x,y] = svgPt(e), taps = mapTaps(), hit = nearDot(taps, x, y, null, 16/Z.k);
+  if(!hit){
+    if(Z.k > 1){ pan = {x0:e.clientX, y0:e.clientY, cx:Z.cx, cy:Z.cy, moved:false}; capture(e); }
+    return;
+  }
   drag = {key: tkey(hit), taps: taps.map(t=>t&&[t[0],t[1]]), x0:x, y0:y, moved:false};
   if(M.phase==="done") mapHilite(tkey(hit), taps);
-  $("mapSvg").setPointerCapture(e.pointerId);
+  capture(e);
 });
 $("mapSvg").addEventListener("pointermove", e=>{
+  if(ptrs.has(e.pointerId)) ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+  if(pinch){ pinchMove(); return; }
+  if(pan){
+    const dx = e.clientX-pan.x0, dy = e.clientY-pan.y0;
+    if(!pan.moved && Math.hypot(dx,dy) < 10) return;
+    pan.moved = true;
+    const s = zoomScale();
+    Z.cx = pan.cx - dx/s; Z.cy = pan.cy - dy/s; zoomApply(false);
+    return;
+  }
   if(!drag) return;
   const [x,y] = svgPt(e);
-  if(!drag.moved && Math.hypot(x-drag.x0, y-drag.y0) < 6) return;
+  if(!drag.moved && Math.hypot(x-drag.x0, y-drag.y0) < 6/Z.k) return;
   drag.moved = true;
   const nt = [x/400, y/300];
   drag.taps = drag.taps.map(t=> t && tkey(t)===drag.key ? nt : t);
   drag.key = tkey(nt);
   const mp = (mapNode()||{}).map || {};
-  setHTML("mapSvg", (M.phase==="done" ? BG : "") + DEER + mapDots(drag.taps, M.phase==="done" ? mp.u : null));
+  setHTML("mapSvg", (M.phase==="done" ? BG : "") + mapPic() + mapDots(drag.taps, M.phase==="done" ? mp.u : null));
   drawBg();
 });
 // On the strip, the sections of the dot being moved light at full brightness
@@ -980,7 +1200,7 @@ function mapSaveTaps(taps, keep){
 function mapSplit(key, taps){
   const idx = []; taps.forEach((t,i)=>{ if(t && tkey(t)===key) idx.push(i); });
   if(idx.length < 2) return false;
-  const [cx,cy] = key.split(",").map(Number), R = 22;
+  const [cx,cy] = key.split(",").map(Number), R = 22/Z.k;
   const nt = taps.map(t=>t&&[t[0],t[1]]);
   idx.forEach((i,k)=>{
     const a = -Math.PI/2 + k*2*Math.PI/idx.length;
@@ -995,18 +1215,24 @@ function endDrag(e){
   if(d) mapHiliteEnd();
   if(d && !d.moved && M.phase==="done") return mapSplit(d.key, d.taps) || true;
   if(!d || !d.moved) return false;
-  const [x,y] = svgPt(e), other = nearDot(d.taps, x, y, d.key);
+  const [x,y] = svgPt(e), other = nearDot(d.taps, x, y, d.key, (fineMap() ? 7 : 16)/Z.k);
   if(other) d.taps = d.taps.map(t=> t && tkey(t)===d.key ? [other[0],other[1]] : t);
   if(M.phase==="tap"){ for(let i=0;i<d.taps.length;i++) M.taps[i] = d.taps[i]; renderMap(); }
   else mapSaveTaps(d.taps, true);
   return true;
 }
-$("mapSvg").addEventListener("pointercancel", ()=>{ if(drag) mapHiliteEnd(); drag = null; renderMap(); });
+$("mapSvg").addEventListener("pointercancel", e=>{ ptrs.delete(e.pointerId); pan = null; if(!ptrs.size) pinch = null; if(drag) mapHiliteEnd(); drag = null; renderMap(); });
 $("mapSvg").addEventListener("pointerup", e=>{
+  ptrs.delete(e.pointerId);
+  if(pinch){ if(!ptrs.size){ pinch = null; renderMap(); } return; }  // no tap from a pinch
+  if(pan){ const p = pan; pan = null; if(p.moved) return; }
   if(endDrag(e) || !M || M.phase!=="tap") return;
   const [x,y] = svgPt(e);
   // Snap onto an earlier dot if close, so folded parts get exactly the same spot
-  const best = nearDot(M.taps.slice(0,M.i), x, y, null);
+  // With small sections the next tap lands right beside the last one, so it
+  // only snaps to dots further back (a fold), and only when very close.
+  const best = fineMap() ? nearDot(M.taps.slice(0, Math.max(0, M.i-3)), x, y, null, 7/Z.k)
+                         : nearDot(M.taps.slice(0,M.i), x, y, null, 16/Z.k);
   mapNext(best ? [best[0],best[1]] : [x/400, y/300]);
 });
 
@@ -1179,7 +1405,7 @@ function schedWhat(e){
   if(a.fx!=null) bits.push(S.fx[a.fx]||"effect");
   if(a.r!=null){ const p = PRESETS.find(p=>p[1]===a.r&&p[2]===a.g&&p[3]===a.b&&p[4]===a.w); bits.push(p ? p[0].toLowerCase() : "color"); }
   if(a.bri!=null) bits.push(Math.round(a.bri/2.55)+"%");
-  return (a.on===1 ? "Turn on" : "Change") + (bits.length ? ": "+bits.join(", ") : "");
+  return (a.on===1 ? (e.sweep ? `Sweep on ${e.sweep>0?"\u2192":"\u2190"}` : "Turn on") : "Change") + (bits.length ? ": "+bits.join(", ") : "");
 }
 function schedWho(e){
   if(e.target==="*") return "all reindeer";
@@ -1199,7 +1425,7 @@ $("schedBack").onclick = ()=>{
 function schedNew(){
   const now = new Date();
   return {id:"", name:"", on:true, time:"17:00", days:[], from:"", to:"", once:false, target:"*",
-          act:{on:1, fx:0, spd:128, bri:160, r:255, g:120, b:40, w:60}};
+          act:{on:1, fx:0, spd:128, bri:160, r:255, g:120, b:40, w:60}, sweep:0, sweepsec:6};
 }
 function renderSched(){
   if(!schedOpen) return;
@@ -1226,32 +1452,34 @@ function renderSched(){
       <div class="fxs">${S.fx.map((f,i)=>`<button data-sfx="${i}" class="${a.fx===i?"sel":""}">${f}</button>`).join("")}</div>
       <div class="lbl">Color</div>
       <div class="presets">${PRESETS.map((p,i)=>`<button data-sp="${i}" title="${p[0]}" class="${a.r===p[1]&&a.g===p[2]&&a.b===p[3]&&a.w===p[4]?"sel":""}" style="background:${p[5]}"></button>`).join("")}</div>
-      <div class="lbl"><span>Brightness</span><span>${Math.round((a.bri??160)/2.55)}%</span></div>
-      <input type="range" min="5" max="255" value="${a.bri??160}" data-srng="bri">
-      <div class="lbl"><span>Speed</span><span>${a.spd??128}</span></div>
-      <input type="range" min="1" max="255" value="${a.spd??128}" data-srng="spd">
+      <div class="sls"><div class="lbl"><span>Brightness</span><span id="srv-bri">${Math.round((a.bri??160)/2.55)}%</span></div><div class="lbl"><span>Speed</span><span id="srv-spd">${a.spd??128}</span></div>
+      <input type="range" min="5" max="255" value="${a.bri??160}" data-srng="bri"><input type="range" min="1" max="255" value="${a.spd??128}" data-srng="spd"></div>
       <button id="schedLook">Use what reindeer ${esc((S.nodes[0]||{}).name||"1")} shows now</button>`;
+  const onceBtn = `<button data-sonce="1" class="${SE.once?"sel":""}">${SE.once?"Once only":"Repeats"}</button>`;
   setHTML("schedEdit", `
     <div class="col">
       <div class="lbl">Time (Pi clock)</div>
-      <div class="line"><button data-stm="-60">&minus;1h</button><button data-stm="-10">&minus;10m</button><span class="big">${SE.time}</span><button data-stm="10">+10m</button><button data-stm="60">+1h</button></div>
-      <div class="line"><button data-stm="-1">&minus;1m</button><button data-stm="1">+1m</button></div>
+      <div class="tline"><button data-stm="-60">&minus;1h</button><button data-stm="-10">&minus;10m</button><button data-stm="-1">&minus;1m</button><span class="big">${SE.time}</span><button data-stm="1">+1m</button><button data-stm="10">+10m</button><button data-stm="60">+1h</button></div>
       <div class="lbl">Days</div>
       <div class="line days">${DAYN.map((d,i)=>`<button data-sday="${i}" class="${SE.days.includes(i)?"sel":""}">${d.slice(0,2)}</button>`).join("")}</div>
       <div class="line"><button data-sdays="all" class="${!SE.days.length?"sel":""}">Every day</button><button data-sdays="wk">Weekdays</button><button data-sdays="we">Weekends</button></div>
       <div class="lbl">Dates</div>
-      <div class="line"><button data-sseason="0" class="${!SE.from?"sel":""}">All year</button><button data-sseason="1" class="${SE.from?"sel":""}">Only between</button></div>
+      <div class="line"><button data-sseason="0" class="${!SE.from?"sel":""}">All year</button><button data-sseason="1" class="${SE.from?"sel":""}">Only between</button>${SE.from?"":onceBtn}</div>
       ${SE.from ? `<div class="line"><span class="md">From</span><button data-sdt="from,0,-1">&laquo;</button><button data-sdt="from,-1,0">&lsaquo;</button><span class="md">${mdText(SE.from)}</span><button data-sdt="from,1,0">&rsaquo;</button><button data-sdt="from,0,1">&raquo;</button></div>
       <div class="line"><span class="md">To</span><button data-sdt="to,0,-1">&laquo;</button><button data-sdt="to,-1,0">&lsaquo;</button><span class="md">${mdText(SE.to)}</span><button data-sdt="to,1,0">&rsaquo;</button><button data-sdt="to,0,1">&raquo;</button></div>
       <div class="note">&laquo; &raquo; move a month, &lsaquo; &rsaquo; a day.</div>` : ""}
-      <div class="line"><button data-sonce="1" class="${SE.once?"sel":""}">${SE.once?"Runs once, then switches off":"Repeats"}</button></div>
+      ${SE.from?`<div class="line">${onceBtn}</div>`:""}
       <div class="lbl">Which reindeer</div>
       <div class="line chips"><button data-stgt="*" class="${tg==="*"?"sel":""}">All</button><button data-stgt="chain" class="${tg==="chain"?"sel":""}">Scene chain</button>${chips}</div>
     </div>
     <div class="col">
       <div class="lbl">What to do</div>
       <div class="line"><button data-smode="on" class="${mode==="on"?"sel":""}">Turn on</button><button data-smode="chg" class="${mode==="chg"?"sel":""}">Change look</button><button data-smode="off" class="${mode==="off"?"sel":""}">Turn off</button></div>
-      ${mode==="chg"?`<div class="note">Changes the look without switching lights that are off back on.</div>`:""}
+      ${mode==="chg"?`<div class="note" style="padding:0">Lights that are off stay off.</div>`:""}
+      ${mode==="on"?`<div class="lbl">Start</div>
+      <div class="line"><button data-ssw="0" class="${!SE.sweep?"sel":""}">All at once</button><button data-ssw="1" class="${SE.sweep>0?"sel":""}">Sweep &rarr;</button><button data-ssw="-1" class="${SE.sweep<0?"sel":""}">Sweep &larr;</button></div>
+      ${SE.sweep?`<div class="line"><span class="md">Over</span>${[3,6,10,20].map(v=>`<button data-sss="${v}" class="${(SE.sweepsec||6)===v?"sel":""}">${v} s</button>`).join("")}</div>
+      <div class="note" style="padding:0">Lights come on along the scene chain (&rarr; = chain order, &larr; = backwards), pixel by pixel as mapped. Reindeer on older firmware come on deer by deer.</div>`:""}`:""}
       ${look}
     </div>`);
 }
@@ -1259,7 +1487,7 @@ function schedTime(t, d){ let m = (+t.slice(0,2))*60 + (+t.slice(3)) + d; m = ((
 $("schedSheet").addEventListener("input", e=>{
   const r = e.target.dataset && e.target.dataset.srng; if(!r || !SE) return;
   SE.act[r] = +e.target.value;
-  const l = e.target.previousElementSibling; if(l) l.lastElementChild.textContent = r==="bri" ? Math.round(SE.act.bri/2.55)+"%" : SE.act.spd;
+  const l = $("srv-"+r); if(l) l.textContent = r==="bri" ? Math.round(SE.act.bri/2.55)+"%" : SE.act.spd;
 });
 $("schedSheet").addEventListener("change", e=>{ if(e.target.dataset && e.target.dataset.srng) renderSched(); });
 $("schedSheet").addEventListener("click", e=>{
@@ -1275,10 +1503,10 @@ $("schedSheet").addEventListener("click", e=>{
   }
   else if(t.id==="schedDel"){ cmd({cmd:"scheddel", mac:"*", id:SE.id}); SE = null; toast("Timer deleted"); }
   else if(t.id==="schedTest"){
-    // run this look right now (saved or not)
-    const tg = SE.target==="*" ? ["*"] : SE.target==="chain" ? S.nodes.filter(n=>n.scene&&n.scene.total>0).map(n=>n.mac) : SE.target;
-    tg.forEach(m=>cmd({cmd:"set", mac:m, ...Object.fromEntries(Object.entries(SE.act).filter(([k,v])=>v!=null))}));
-    toast("Sent to the reindeer now");
+    // run this timer right now on the Pi (saved or not), sweep included
+    if(Array.isArray(SE.target) && !SE.target.length) return toast("Pick at least one reindeer");
+    const {next, ...entry} = SE; cmd({cmd:"schedtest", mac:"*", entry});
+    toast(SE.sweep && SE.act.on===1 ? "Sweeping on now" : "Sent to the reindeer now");
   }
   else if(t.id==="schedLook"){
     const n = S.nodes[0]; if(n) Object.assign(SE.act, {fx:n.fx, spd:n.spd, bri:n.bri, r:n.r, g:n.g, b:n.b, w:n.w});
@@ -1289,6 +1517,8 @@ $("schedSheet").addEventListener("click", e=>{
   else if(d.sseason!=null){ if(+d.sseason){ SE.from = SE.from || "11-28"; SE.to = SE.to || "01-06"; } else { SE.from = SE.to = ""; } }
   else if(d.sdt){ const [k, dd, mm] = d.sdt.split(","); SE[k] = mdStep(SE[k], +dd, +mm); }
   else if(d.sonce) SE.once = !SE.once;
+  else if(d.ssw!=null){ SE.sweep = +d.ssw; SE.sweepsec = SE.sweepsec || 6; }
+  else if(d.sss!=null) SE.sweepsec = +d.sss;
   else if(d.stgt){
     if(d.stgt==="*" || d.stgt==="chain") SE.target = d.stgt;
     else { const L = Array.isArray(SE.target) ? SE.target : []; SE.target = L.includes(d.stgt) ? L.filter(m=>m!==d.stgt) : [...L, d.stgt]; }
@@ -1311,7 +1541,7 @@ function connect(){
     // The page changed on the Pi: load the new one (keeps the kiosk screen current)
     if(S.ui && uiVer && S.ui!==uiVer){ location.reload(); return; }
     uiVer = uiVer || S.ui;
-    renderGrid(); renderSheet(); renderNet(); renderFw(); renderScene(); if(!SE) renderSched(); else setHTML("schedClock", `Pi clock ${esc((S.clock||{}).now||"")} ${esc((S.clock||{}).tz||"")}`); if(M && M.phase==="done" && !drag) renderMap(); };
+    renderGrid(); renderSheet(); renderNet(); renderFw(); renderScene(); if(!SE) renderSched(); else setHTML("schedClock", `Pi clock ${esc((S.clock||{}).now||"")} ${esc((S.clock||{}).tz||"")}`); if(M && M.phase==="done" && !drag) renderMap(); if(M && ["intro","cam","camok"].includes(M.phase)) camState(); };
   es.onerror = ()=>{ $("bridgeDot").className="dot"; $("bridgeTxt").textContent="Controller restarting…"; es.close(); setTimeout(connect,2000); };
 }
 connect();

@@ -49,7 +49,7 @@ const bool RD_LONG_RANGE = true;
 enum : uint8_t { MSG_BEACON = 1, MSG_STATUS = 2, MSG_SET = 3, MSG_CONFIG = 4, MSG_IDENTIFY = 5, MSG_NEIGHBORS = 6,
                MSG_OTA_BEGIN = 7, MSG_INFO = 8, MSG_OTA_DATA = 9, MSG_OTA_REQ = 10,
                MSG_MAP = 11, MSG_TEST = 12, MSG_MAPST = 13, MSG_HILITE = 14,
-               MSG_SCENE = 15, MSG_SCENEST = 16 };
+               MSG_SCENE = 15, MSG_SCENEST = 16, MSG_DIAG = 17, MSG_CRASH = 18 };
 
 // Which LightState fields a SET message carries
 enum : uint8_t { F_ON = 1, F_COLOR = 2, F_BRI = 4, F_FX = 8, F_SPD = 16 };
@@ -100,6 +100,13 @@ struct __attribute__((packed)) StatusMsg {
 };
 
 struct __attribute__((packed)) SetMsg { RdHeader h; uint32_t seq; uint8_t mask; LightState st; };
+// Sweep on (2026-12-08): SetMsg st.on with bit 7 set = turn on with a sweep:
+// pixels light along the scene line (or the reindeer's own map/strip) over
+// (on & 0x3F) seconds, backwards when bit 6 is set. Older nodes just see
+// "on" (any nonzero value) and switch straight on.
+#define SET_SWEEP 0x80
+#define SET_SWEEP_BACK 0x40
+#define SET_SWEEP_SECS 0x3F
 struct __attribute__((packed)) ConfigMsg { RdHeader h; uint32_t seq; uint8_t mask; uint16_t px; uint8_t ord; char name[16]; };
 struct __attribute__((packed)) IdentifyMsg { RdHeader h; uint32_t seq; };
 
@@ -129,6 +136,42 @@ struct __attribute__((packed)) OtaReqMsg { RdHeader h; uint16_t session; uint16_
 // result of its last update (see OTA_* in rd_ota.h).
 struct __attribute__((packed)) InfoMsg { RdHeader h; uint8_t otaErr; uint8_t otaCount; char build[20]; };
 
+// Node -> bridge 4 s after boot and every 30 s: why the node last restarted and
+// how it is doing, so the Pi can log what makes a reindeer drop out. Older
+// boards relay it without understanding it; an older bridge ignores it.
+enum : uint8_t { DIAG_NONE = 0, DIAG_SETUP, DIAG_RELAY, DIAG_OTA, DIAG_MAP, DIAG_CMD, DIAG_RENDER,
+                 DIAG_SHOW, DIAG_SEND, DIAG_SAVE, DIAG_SERIAL, DIAG_RADIO };
+struct __attribute__((packed)) DiagMsg {
+  RdHeader h;
+  uint8_t reset;       // esp_reset_reason() of the last start (esp_reset_reason_t)
+  uint8_t crumb;       // DIAG_* step loop() was in when a watchdog/crash reset hit, DIAG_RADIO
+                       // after the node restarted itself because its radio went silent, else 0
+  uint16_t boots;      // starts counted in flash
+  uint16_t heapKb;     // free heap now
+  uint16_t minHeapKb;  // lowest free heap since start
+  uint16_t maxLoopMs;  // longest pass through loop() since the last report
+  uint16_t sendFails;  // ESP-NOW sends refused since the last report
+  uint16_t linkLost;   // times the bridge beacon went missing (>3 s) since start
+  uint16_t noBeaconS;  // seconds since the bridge beacon was last heard (0xFFFF = never)
+};
+
+// Node -> bridge after a crash or watchdog reset: the crash snapshot the ESP32
+// saved to flash (core dump summary). Sent with each health report for the
+// first few minutes, then the snapshot is erased. pc and bt are code addresses
+// in the firmware the node ran then; elf = start of that firmware's SHA-256.
+const uint8_t RD_CRASH_BT = 12;
+struct __attribute__((packed)) CrashMsg {
+  RdHeader h;
+  uint16_t boots;      // start number this report belongs to
+  char task[16];       // task that was running when it crashed
+  uint32_t pc;         // where it was
+  uint32_t cause;      // exception cause (Xtensa EXCCAUSE)
+  uint8_t depth;       // backtrace entries in bt
+  uint8_t corrupted;   // backtrace could not be followed to the end
+  uint8_t elf[4];      // first bytes of the crashed firmware's SHA-256
+  uint32_t bt[RD_CRASH_BT];
+};
+
 // Pixel map. A list of anchors, sorted by pixel: anchor (px, u) puts pixel px
 // at position u (0..65534) along the effect's direction; MAP_OFF keeps that
 // part of the strip dark. Pixels between two anchors get positions in between;
@@ -139,7 +182,7 @@ struct __attribute__((packed)) InfoMsg { RdHeader h; uint8_t otaErr; uint8_t ota
 // Sent by the Pi in up to MAP_PARTS messages of MAP_PER_MSG anchors;
 // parts = 0 removes the map.
 const uint8_t MAP_PER_MSG = 48;
-const uint8_t MAP_PARTS = 4;
+const uint8_t MAP_PARTS = 16;  // up to 768 anchors: 1-pixel sections on a 300+ px reindeer
 const uint16_t MAP_MAX = MAP_PER_MSG * MAP_PARTS;
 const uint16_t MAP_OFF = 0xFFFF;
 struct __attribute__((packed)) MapAnchor { uint16_t px; uint16_t u; };
