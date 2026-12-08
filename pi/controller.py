@@ -25,19 +25,26 @@ import os
 import queue
 import random
 import re
+import shutil
 import signal
 import struct
+import subprocess
 import sys
 import threading
 import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+try:
+    import numpy as np  # python3-numpy: only the camera mapping needs it
+except ImportError:
+    np = None
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, "static")
 KNOWN_FILE = os.path.join(HERE, "nodes.json")
 SCHED_FILE = os.path.join(HERE, "schedule.json")  # timed on / effect / off entries
-OFFLINE_AFTER = 5.0  # seconds without a status message
+OFFLINE_AFTER = 10.0  # seconds without a status message (statuses come every second; short radio blips are normal)
 NEIGHBORS_STALE = 12.0  # seconds before a board's neighbour list is dropped (sent every 3 s)
 FW_DIR = os.path.join(HERE, "firmware")       # newest node.bin / bridge.bin from the dashboard
 KEY_FILE = os.path.join(HERE, "ota_key.txt")  # same text as RD_OTA_KEY in the sketches' ota_key.h
@@ -127,6 +134,27 @@ def fmt_secs(s):
     return f"{s // 3600} h {s % 3600 // 60} min"
 
 
+# Node health reports (MSG_DIAG, firmware from Dec 6 2026 on)
+RESET_NAMES = {0: "unknown", 1: "power on", 2: "reset pin", 3: "restart by firmware", 4: "crash",
+               5: "interrupt watchdog", 6: "loop stuck (watchdog)", 7: "watchdog", 8: "deep sleep",
+               9: "brownout (supply voltage dipped)", 10: "SDIO", 11: "USB", 12: "JTAG", 13: "eFuse",
+               14: "power glitch", 15: "CPU lockup"}
+RESET_BAD = {4, 5, 6, 7, 9, 14, 15}  # resets that mean something went wrong
+CRUMB_NAMES = {1: "starting up", 2: "relaying messages", 3: "firmware update", 4: "pixel map",
+               5: "handling commands", 6: "computing the effect", 7: "sending pixels to the strip",
+               8: "sending messages", 9: "saving settings", 10: "buttons / serial",
+               11: "its radio had been silent for over a minute (it restarted itself)"}
+
+
+def reset_text(code, crumb=0):
+    if crumb == 11:
+        return "its radio had been silent for over a minute, so it restarted itself"
+    t = RESET_NAMES.get(code, f"reason {code}")
+    if crumb:
+        t += f" while {CRUMB_NAMES.get(crumb, f'step {crumb}')}"
+    return t
+
+
 def node_signal(n):
     """Short signal description of a reindeer for the log."""
     parts = []
@@ -142,10 +170,10 @@ def node_signal(n):
 
 # Pixel map (see MapMsg in the firmware's protocol.h)
 MAP_PER_MSG = 48
-MAP_PARTS = 4
+MAP_PARTS = 16
 MAP_MAX = MAP_PER_MSG * MAP_PARTS
 MAP_OFF = 0xFFFF
-MAP_MAX_SECTIONS = 96          # an off section can need two anchors
+MAP_MAX_SECTIONS = 384         # an off section can need two anchors
 MAP_MODES = ["path", "lr", "rl", "bt", "tb", "out", "in"]
 
 # Scene chain (see SceneMsg in the firmware's protocol.h)
@@ -236,6 +264,315 @@ def map_compute(px, size, taps, mode):
     return anchors, span, us
 
 
+# ---------------- camera mapping ----------------
+# A USB webcam on the Pi (Logitech C922) watches the reindeer while each map
+# section lights up in turn; the bright spot that appears is where that
+# section is. Needs ffmpeg and python3-numpy (both on the Pi already).
+
+CAM_DIR = os.path.join(HERE, "cam")   # camera pictures behind camera-made maps
+CAM_W, CAM_H = 640, 360               # gray frames the scan looks at (16:9 like the camera)
+CAM_EXPOSURES = [5, 15, 40, 100, 250]  # manual exposure steps, in 100 us (UVC units)
+CAM_SCAN_EXP = 2                       # step the scan uses when the view is on auto
+CAM_IDLE_STOP = 30.0                   # seconds without anyone looking before the camera stops
+CAM_LIGHT_WAIT = 1.6                   # seconds to wait for a lit section to show
+CAM_DARK_WAIT = 1.5                    # seconds to wait for it to go dark again
+
+
+def bmp_gray(a):
+    """8-bit gray picture as a BMP (any browser shows it; used by the demo camera)."""
+    h, w = a.shape
+    row = (w + 3) & ~3
+    data = np.zeros((h, row), np.uint8)
+    data[:, :w] = a[::-1]
+    pal = bytes(v for i in range(256) for v in (i, i, i, 0))
+    off = 14 + 40 + len(pal)
+    return (struct.pack("<2sIHHI", b"BM", off + data.size, 0, 0, off)
+            + struct.pack("<IiiHHIIiiII", 40, w, h, 1, 8, 0, data.size, 2835, 2835, 256, 0)
+            + pal + data.tobytes())
+
+
+class Camera:
+    """The webcam, read through ffmpeg: colour JPEGs for the live view on the
+    map screen and small gray frames for finding lit pixels. Runs only while
+    someone looks at it or a scan is going."""
+
+    def __init__(self):
+        self.cv = threading.Condition()
+        self.proc = None
+        self.jpeg = None          # newest colour frame (JPEG bytes)
+        self.ctype = "image/jpeg"
+        self.gray = None          # newest gray frame (CAM_H x CAM_W uint8)
+        self.seq = 0              # gray frames received
+        self.ftime = 0.0          # when the newest gray frame arrived
+        self.used = 0.0           # last time frames were wanted
+        self.busy = False         # a scan is running: don't stop
+        self.exp = None           # None = auto exposure, else index into CAM_EXPOSURES
+        self.err = None
+        self._dev, self._devt = None, 0.0
+        threading.Thread(target=self._idle_stop, daemon=True, name="cam-idle").start()
+
+    def device(self):
+        if time.time() - self._devt > 5:
+            self._devt = time.time()
+            ids = sorted(glob.glob("/dev/v4l/by-id/*-video-index0"))
+            self._dev = ids[0] if ids else None
+        return self._dev
+
+    def available(self):
+        return np is not None and bool(shutil.which("ffmpeg")) and bool(self.device())
+
+    def running(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def info(self):
+        return {"have": self.available(), "live": self.running(), "exp": self.exp,
+                "exps": len(CAM_EXPOSURES), "scanexp": CAM_SCAN_EXP, "err": self.err,
+                "why": None if self.available() else
+                ("python3-numpy missing" if np is None else "ffmpeg missing" if not shutil.which("ffmpeg")
+                 else "no camera plugged into the Pi")}
+
+    def want(self):
+        """Keep the camera going; start it if needed. False if there is none."""
+        self.used = time.time()
+        with self.cv:
+            if self.running():
+                return True
+            if not self.available():
+                return False
+            self._start(self.device())
+            return True
+
+    def _start(self, dev, mjpeg=True):
+        r, w = os.pipe()
+        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "v4l2"]
+        if mjpeg:
+            cmd += ["-input_format", "mjpeg"]
+        cmd += ["-video_size", "1280x720", "-framerate", "30", "-i", dev,
+                # live view: small JPEGs, 8 a second
+                "-map", "0:v", "-vf", f"scale={CAM_W}:{CAM_H}", "-r", "8", "-c:v", "mjpeg", "-q:v", "6",
+                "-f", "mjpeg", "pipe:1",
+                # scan: every frame, gray, raw bytes
+                "-map", "0:v", "-vf", f"scale={CAM_W}:{CAM_H},format=gray", "-f", "rawvideo", f"pipe:{w}"]
+        try:
+            p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 pass_fds=(w,))
+        except OSError as e:
+            os.close(r)
+            os.close(w)
+            self.err = f"camera didn't start: {e}"
+            return
+        os.close(w)
+        self.proc, self.err, self.jpeg, self.gray = p, None, None, None
+        log_event(f"Camera on ({os.path.basename(dev)})")
+        threading.Thread(target=self._read_jpeg, args=(p,), daemon=True, name="cam-jpeg").start()
+        threading.Thread(target=self._read_gray, args=(p, r), daemon=True, name="cam-gray").start()
+        threading.Thread(target=self._read_err, args=(p, dev, mjpeg), daemon=True, name="cam-err").start()
+        threading.Thread(target=self._apply_exp, daemon=True).start()
+
+    def _read_jpeg(self, p):
+        buf = b""
+        while True:
+            chunk = p.stdout.read1(65536) if hasattr(p.stdout, "read1") else p.stdout.read(4096)
+            if not chunk:
+                return
+            buf += chunk
+            while True:
+                s = buf.find(b"\xff\xd8")
+                e = buf.find(b"\xff\xd9", s + 2) if s >= 0 else -1
+                if e < 0:
+                    if len(buf) > 4_000_000:
+                        buf = b""
+                    break
+                self.jpeg = buf[s:e + 2]
+                buf = buf[e + 2:]
+
+    def _read_gray(self, p, fd):
+        size = CAM_W * CAM_H
+        with os.fdopen(fd, "rb", buffering=0) as f:
+            while True:
+                b = bytearray()
+                while len(b) < size:
+                    chunk = f.read(size - len(b))
+                    if not chunk:
+                        return
+                    b += chunk
+                with self.cv:
+                    self.gray = np.frombuffer(bytes(b), np.uint8).reshape(CAM_H, CAM_W)
+                    self.seq += 1
+                    self.ftime = time.time()
+                    self.cv.notify_all()
+
+    def _read_err(self, p, dev, mjpeg):
+        t0 = time.time()
+        err = p.stderr.read().decode(errors="replace").strip().splitlines()
+        p.wait()
+        with self.cv:
+            if self.proc is p:
+                self.proc = None
+            self.cv.notify_all()
+        if p.returncode not in (0, -15, 255) and err:
+            self.err = "camera stopped: " + err[-1][:160]
+            log_event(f"Camera stopped: {' | '.join(err[-3:])}", "WARN")
+            if mjpeg and time.time() - t0 < 5 and self.used > time.time() - 10:
+                with self.cv:  # camera without MJPEG: let ffmpeg pick the format
+                    if not self.running():
+                        self._start(dev, mjpeg=False)
+        else:
+            log_event("Camera off")
+
+    def _idle_stop(self):
+        while True:
+            time.sleep(5)
+            if self.running() and not self.busy and time.time() - self.used > CAM_IDLE_STOP:
+                try:
+                    self.proc.terminate()
+                except (OSError, AttributeError):
+                    pass
+
+    def set_exp(self, level):
+        self.exp = level
+        threading.Thread(target=self._apply_exp, daemon=True).start()
+
+    def _apply_exp(self, level="cur"):
+        """Exposure through v4l2-ctl. Auto for aiming; a fixed short one for the
+        scan, so the camera doesn't brighten up while everything is dark."""
+        level = self.exp if level == "cur" else level
+        dev = self.device()
+        if not dev or not shutil.which("v4l2-ctl"):
+            return
+        try:
+            out = subprocess.run(["v4l2-ctl", "-d", dev, "--list-ctrls"], capture_output=True,
+                                 text=True, timeout=5).stdout
+        except (OSError, subprocess.SubprocessError):
+            return
+        names = set(re.findall(r"^\s*(\w+)\s+0x", out, re.M))
+        pick = lambda *c: next((x for x in c if x in names), None)  # noqa: E731  (names differ by kernel)
+        ae = pick("auto_exposure", "exposure_auto")
+        et = pick("exposure_time_absolute", "exposure_absolute")
+        pr = pick("exposure_dynamic_framerate", "exposure_auto_priority")
+        steps = []
+        if pr:
+            steps.append(f"{pr}=0")  # keep 30 frames a second in the dark
+        if ae:
+            steps.append(f"{ae}={3 if level is None else 1}")
+        if et and level is not None:
+            steps.append(f"{et}={CAM_EXPOSURES[max(0, min(len(CAM_EXPOSURES) - 1, level))]}")
+        for s in steps:  # one at a time: exposure time only takes once auto is off
+            subprocess.run(["v4l2-ctl", "-d", dev, "-c", s], capture_output=True, timeout=5)
+
+    def frame_after(self, t, timeout):
+        """Next gray frame that arrived after time t (as float32), or None."""
+        end = time.time() + timeout
+        with self.cv:
+            while self.ftime <= t or self.gray is None:
+                left = end - time.time()
+                if left <= 0 or not self.running():
+                    return None
+                self.cv.wait(min(left, 0.5))
+            return self.gray.astype(np.float32)
+
+    def snapshot(self):
+        return self.jpeg, self.ctype
+
+
+class DemoCamera(Camera):
+    """Pretend camera for --demo: each reindeer is a loop of pixels in the
+    picture, part of it hidden, and lights what the demo bridge was told."""
+
+    def __init__(self, lit):
+        self.lit = lit  # mac -> (start, n, when) from TST lines
+        self.order = []
+        super().__init__()
+        self.ctype = "image/bmp"
+
+    def device(self):
+        return "demo"
+
+    def available(self):
+        return np is not None
+
+    def running(self):
+        return self.proc == "demo"
+
+    def _apply_exp(self, level="cur"):
+        pass
+
+    def _start(self, dev, mjpeg=True):
+        self.proc = "demo"
+        threading.Thread(target=self._run, daemon=True, name="cam-demo").start()
+
+    def _spot(self, mac, k, px):
+        if mac not in self.order:
+            self.order.append(mac)
+        slot = self.order.index(mac)
+        cx, cy = 130 + 190 * (slot % 3), 120 + 150 * (slot // 3 % 2)
+        s = k / max(1, px)
+        if 0.40 < s < 0.47:
+            return None  # behind the reindeer
+        a = 2 * np.pi * s
+        return cx + 70 * np.cos(a) + 18 * np.cos(3 * a), cy + 55 * np.sin(a) * (1 + 0.3 * np.cos(a))
+
+    def _run(self):
+        yy, xx = np.mgrid[0:CAM_H, 0:CAM_W]
+        rng = np.random.default_rng()
+        last_jpeg = 0
+        while self.running():
+            img = rng.normal(14, 3, (CAM_H, CAM_W)).astype(np.float32)
+            img[260:300, 40:120] += 60  # a porch light that stays on
+            now = time.time()
+            for mac, (st, n, when, px) in list(self.lit.items()):
+                if now - when < 0.25:  # radio + strip delay
+                    continue
+                for k in range(st, min(st + n, px)):
+                    p = self._spot(mac, k, px)
+                    if p:
+                        img += 220 * np.exp(-((xx - p[0]) ** 2 + (yy - p[1]) ** 2) / 8.0)
+            g = np.clip(img, 0, 255).astype(np.uint8)
+            with self.cv:
+                self.gray, self.seq, self.ftime = g, self.seq + 1, time.time()
+                self.cv.notify_all()
+            if now - last_jpeg > 0.12:
+                self.jpeg, last_jpeg = bmp_gray(g), now
+            if time.time() - self.used > CAM_IDLE_STOP and not self.busy:
+                self.proc = None
+            time.sleep(1 / 15)
+
+
+def cam_find_spot(d, thr):
+    """Centre of the bright spot in a difference picture, or None."""
+    peak = float(d.max())
+    if peak < thr:
+        return None
+    y, x = np.unravel_index(int(d.argmax()), d.shape)
+    r = 40  # look around the brightest point only, so a far reflection doesn't pull it away
+    y0, y1, x0, x1 = max(0, y - r), min(CAM_H, y + r + 1), max(0, x - r), min(CAM_W, x + r + 1)
+    win = d[y0:y1, x0:x1]
+    m = win >= max(thr, peak * 0.5)
+    if m.sum() < 2:
+        return None  # a single hot pixel is noise
+    w = win * m
+    gy, gx = np.mgrid[y0:y1, x0:x1]
+    tot = float(w.sum())
+    return [float((gx * w).sum() / tot) / CAM_W, float((gy * w).sum() / tot) / CAM_H]
+
+
+def cam_to_taps(pts):
+    """Camera spots (0..1 of the frame) -> taps for map_compute (0..1 of a 4:3
+    box around this reindeer) and that box (0..1 of the frame)."""
+    on = [(p[0] * CAM_W, p[1] * CAM_H) for p in pts if p]
+    xs, ys = [p[0] for p in on], [p[1] for p in on]
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    pad = 0.08 * max(x1 - x0, y1 - y0) + 10
+    x0, x1, y0, y1 = x0 - pad, x1 + pad, y0 - pad, y1 + pad
+    w, h = x1 - x0, y1 - y0
+    if w / h < 4 / 3:
+        x0, w = x0 - (h * 4 / 3 - w) / 2, h * 4 / 3
+    else:
+        y0, h = y0 - (w * 3 / 4 - h) / 2, w * 3 / 4
+    taps = [None if not p else [round((p[0] * CAM_W - x0) / w, 4), round((p[1] * CAM_H - y0) / h, 4)] for p in pts]
+    return taps, [round(x0 / CAM_W, 4), round(y0 / CAM_H, 4), round(w / CAM_W, 4), round(h / CAM_H, 4)]
+
+
 class Hub:
     """Holds what we know about the bridge and nodes, and fans updates out to browsers."""
 
@@ -252,6 +589,10 @@ class Hub:
         self.listeners = set()
         self.send_line = lambda line: None
         self.map_cv = threading.Condition(self.lock)  # woken by map reports
+        self.cam = None              # Camera, set up in main()
+        self.cam_state = {"state": "idle"}  # camera scan: idle / scanning / done / failed
+        self.cam_cancel = threading.Event()
+        self.cam_snap = None         # (bytes, content type) of the last scan's picture
         self._load_known()
         self.sched = Scheduler(self)
 
@@ -322,8 +663,9 @@ class Hub:
             fw = {k: ({kk: v[kk] for kk in ("build", "size", "uploaded")} if v else None)
                   for k, v in self.fw.items()}
         sched = self.sched.snapshot()
+        cam = dict(self.cam.info(), **self.cam_state) if self.cam else {"have": False}
         return {"bridge": b, "nodes": nodes, "fx": FX_NAMES, "orders": ORDER_NAMES, "sched": sched,
-                "clock": Scheduler.clock(),
+                "clock": Scheduler.clock(), "cam": cam,
                 "links": links, "reporters": reporters, "ota": ota, "fw": fw, "ui": ui_version()}
 
     def broadcast(self):
@@ -346,6 +688,10 @@ class Hub:
             self.bridge["last"] = time.time()
             if t == "bridge":
                 self.bridge["mac"] = msg.get("mac")
+                if "rst" in msg and (msg.get("mac"), msg["rst"]) != self.bridge.get("rstseen"):
+                    self.bridge["rstseen"] = (msg.get("mac"), msg["rst"])
+                    notes.append((f"Bridge last restart: {reset_text(msg['rst'])}",
+                                  "WARNING" if msg["rst"] in RESET_BAD else "INFO"))
             elif t == "hb" and isinstance(msg.get("ms"), int):
                 old = self.bridge.get("clk")
                 if old and msg["ms"] + 5000 < old[0]:
@@ -405,6 +751,45 @@ class Hub:
                     if (not self._scene_same(n["scenest"], want) and n.get("scenejob") != "sending"
                             and time.time() - n.get("scenesent", 0) > SCENE_RETRY):
                         heal = mac
+            elif t == "diag":
+                mac = str(msg.get("mac", "")).upper()
+                if mac in self.nodes:
+                    n = self.nodes[mac]
+                    name = n.get("name") or mac
+                    old = n.get("diag") or {}
+                    d = {k: msg.get(k) for k in ("rst", "crumb", "boots", "heap", "minheap",
+                                                 "loopms", "sendfail", "lost", "nobeacon")}
+                    d["t"] = time.time()
+                    n["diag"] = d
+                    if d["boots"] != old.get("boots"):  # first report since it started
+                        notes.append((f"{name} started (start #{d['boots']}), last restart: "
+                                      f"{reset_text(d['rst'], d['crumb'])}; free memory {d['heap']} KB",
+                                      "WARNING" if d["rst"] in RESET_BAD or d["crumb"] == 11 else "INFO"))
+                    problems = []
+                    if (d["loopms"] or 0) >= 1000:
+                        problems.append(f"loop stalled {d['loopms']} ms")
+                    if d["sendfail"]:
+                        problems.append(f"{d['sendfail']} sends refused")
+                    if (d["minheap"] or 999) < 30:
+                        problems.append(f"memory low ({d['minheap']} KB)")
+                    if old and (d["lost"] or 0) > (old.get("lost") or 0) and d["boots"] == old.get("boots"):
+                        problems.append(f"lost the bridge beacon {d['lost'] - old['lost']}x "
+                                        f"({d['lost']} since start)")
+                    if problems:
+                        notes.append((f"{name} health: " + ", ".join(problems), "WARNING"))
+            elif t == "crash":
+                mac = str(msg.get("mac", "")).upper()
+                if mac in self.nodes:
+                    n = self.nodes[mac]
+                    key = (msg.get("boots"), msg.get("pc"))
+                    if n.get("crashseen") != key:  # sent several times; log once
+                        n["crashseen"] = key
+                        n["crash"] = {k: msg.get(k) for k in ("boots", "task", "pc", "cause", "corrupt", "elf", "bt")}
+                        bt = " ".join(f"0x{int(a):08x}" for a in msg.get("bt") or [] if isinstance(a, int))
+                        notes.append((f"{n.get('name') or mac} crash snapshot: task {msg.get('task')}, "
+                                      f"pc 0x{int(msg.get('pc') or 0):08x}, cause {msg.get('cause')}, "
+                                      f"firmware {msg.get('elf')}, backtrace {bt or 'none'}"
+                                      f"{' (incomplete)' if msg.get('corrupt') else ''}", "WARNING"))
             elif t == "oreq":
                 if str(msg.get("mac", "")).upper() == self.ota_cur:
                     self.ota_req.put(msg)
@@ -416,7 +801,7 @@ class Hub:
             log_event(text, lvl)
         if heal:
             self.scene_push([heal])
-        if t in ("st", "bridge", "nb", "info", "map", "scn"):
+        if t in ("st", "bridge", "nb", "info", "map", "scn", "diag", "crash"):
             self.broadcast()
 
     def command(self, body):
@@ -424,8 +809,12 @@ class Hub:
         kind = body.get("cmd")
         if kind == "scene":
             return self.scene_command(body)
-        if kind in ("schedsave", "scheddel", "schedrun"):
+        if kind in ("schedsave", "scheddel", "schedrun", "schedtest"):
             self.sched.command(kind, body)
+            self.broadcast()
+            return
+        if kind in ("camscan", "camstop", "camexp"):
+            self.cam_command(kind, body)
             self.broadcast()
             return
         target = str(body.get("mac", "")).upper()
@@ -525,6 +914,21 @@ class Hub:
                     taps = [[min(1.0, max(0.0, float(t[0]))), min(1.0, max(0.0, float(t[1])))]
                             if isinstance(t, list) and len(t) == 2 else None for t in taps]
                     mp = {"px": px, "size": size, "taps": taps, "mode": (old or {}).get("mode", "path")}
+                    cam = body.get("cam")
+                    if cam:  # made with the camera: keep its picture to show behind the dots
+                        res = self.cam_state.get("result") or {}
+                        if res.get("mac") != mac or not self.cam_snap:
+                            raise ValueError("no camera scan for this reindeer")
+                        data, ctype = self.cam_snap
+                        ext = "bmp" if "bmp" in ctype else "jpg"
+                        os.makedirs(CAM_DIR, exist_ok=True)
+                        fn = os.path.join(CAM_DIR, mac.replace(":", "") + "." + ext)
+                        with open(fn + ".tmp", "wb") as fh:
+                            fh.write(data)
+                        os.replace(fn + ".tmp", fn)
+                        mp["cam"] = {"crop": res["crop"], "file": os.path.basename(fn), "v": int(time.time())}
+                    elif cam is None and old and old.get("cam") and old.get("px") == px and old.get("size") == size:
+                        mp["cam"] = old["cam"]  # dots moved by hand: same picture
                 else:
                     if not old:
                         raise ValueError("no map saved for this reindeer")
@@ -572,6 +976,154 @@ class Hub:
             if mac in self.nodes and self.nodes[mac].get("map") is mp:
                 self.nodes[mac]["mapjob"] = "ok" if ok else "failed"
         self.broadcast()
+
+    # ---------- camera mapping ----------
+
+    def cam_command(self, kind, body):
+        if not self.cam:
+            raise ValueError("no camera")
+        if kind == "camexp":  # None = auto
+            e = body.get("exp")
+            self.cam.set_exp(None if e is None else max(0, min(len(CAM_EXPOSURES) - 1, int(e))))
+        elif kind == "camstop":
+            self.cam_cancel.set()
+        elif kind == "camscan":
+            mac = str(body.get("mac", "")).upper()
+            with self.lock:
+                n = self.nodes.get(mac)
+                if not n:
+                    raise ValueError("unknown reindeer")
+                px = int(body.get("px") or n.get("px") or 0)
+            size = int(body.get("size", 0))
+            if not 1 <= px <= 1000 or size < 1:
+                raise ValueError("bad section size")
+            if -(-px // size) > MAP_MAX_SECTIONS:
+                raise ValueError(f"use bigger sections (at most {MAP_MAX_SECTIONS})")
+            if self.cam_state.get("state") == "scanning":
+                raise ValueError("a scan is already running")
+            if not self.cam.available():
+                raise ValueError(self.cam.info()["why"])
+            self.cam_cancel.clear()
+            self.cam_state = {"state": "scanning", "mac": mac, "i": 0, "n": -(-px // size), "pts": [],
+                              "msg": "Starting the camera..."}
+            threading.Thread(target=self._cam_scan, args=(mac, px, size), daemon=True, name="cam-scan").start()
+
+    def _cam_scan(self, mac, px, size):
+        cam, st = self.cam, self.cam_state
+        secs = [(s, min(size, px - s)) for s in range(0, px, size)]
+        now = time.time()
+        with self.lock:
+            others = [m for m, n in self.nodes.items() if m != mac and now - n.get("last", 0) < OFFLINE_AFTER]
+        blank = lambda m: self.send_line(f"TST {m} start=1000 n=1 hold=30")  # noqa: E731  (strip dark)
+
+        def update(**kw):
+            st.update(kw)
+            self.broadcast()
+
+        def settle(base, thr, want_lit, wait):
+            """Wait for the picture to show something lit (or nothing). Returns
+            (spot or None, difference picture)."""
+            t0, hits, d = time.time(), [], None
+            while time.time() - t0 < wait and not self.cam_cancel.is_set():
+                f = cam.frame_after(max(t0 + 0.06, cam.ftime), 1.0)
+                if f is None:
+                    if not cam.running():
+                        raise RuntimeError(cam.err or "the camera stopped")
+                    continue
+                d = np.clip(f - base, 0, None)
+                lit = float(d.max()) >= thr
+                if not want_lit:
+                    if not lit:
+                        return None, d
+                    continue
+                if not lit:
+                    hits = []
+                    continue
+                hits.append(d)
+                if len(hits) >= 2:  # seen on two frames in a row: really on, not a flicker
+                    dd = (hits[-1] + hits[-2]) / 2
+                    return cam_find_spot(dd, thr), dd
+            return None, d
+
+        def dark_base():
+            frames = []
+            t = time.time()
+            while len(frames) < 4 and time.time() - t < 5:
+                f = cam.frame_after(cam.ftime, 1.0)
+                if f is not None:
+                    frames.append(f)
+            if len(frames) < 2:
+                raise RuntimeError(cam.err or "no picture from the camera")
+            base = np.median(np.stack(frames), axis=0) if len(frames) > 2 else frames[0]
+            noise = float(np.percentile(np.abs(frames[-1] - frames[-2]), 99.9))
+            return base, max(30.0, noise * 4)
+
+        cam.busy = True
+        ok = False
+        try:
+            if not cam.want():
+                raise RuntimeError(cam.info()["why"] or "no camera")
+            t = time.time()
+            while cam.jpeg is None and time.time() - t < 8:
+                time.sleep(0.2)
+            if cam.jpeg is None:
+                raise RuntimeError(cam.err or "no picture from the camera")
+            # Picture with the lights as they are (auto exposure), for behind the dots later
+            cam._apply_exp(None)
+            time.sleep(1.5)
+            snap = cam.snapshot()
+            update(msg="Turning the reindeer dark...")
+            cam._apply_exp(cam.exp if cam.exp is not None else CAM_SCAN_EXP)
+            for m in [mac] + others:
+                blank(m)
+            last_blank = time.time()
+            time.sleep(1.5)
+            base, thr = dark_base()
+            pts, misses = [], 0
+            for i, (s, c) in enumerate(secs):
+                if self.cam_cancel.is_set():
+                    break
+                update(i=i, msg=f"Looking for pixels {s + 1}-{s + c}" if c > 1 else f"Looking for pixel {s + 1}")
+                spot = None
+                for _ in range(2):  # commands get lost now and then: ask twice
+                    self.send_line(f"TST {mac} start={s} n={c} hold=20")
+                    spot, _d = settle(base, thr, True, CAM_LIGHT_WAIT)
+                    if spot or self.cam_cancel.is_set():
+                        break
+                pts.append(spot)
+                misses += spot is None
+                st["pts"] = pts[:]
+                blank(mac)
+                settle(base, thr, False, CAM_DARK_WAIT)
+                if time.time() - last_blank > 15:  # keep the others dark
+                    for m in others:
+                        blank(m)
+                    last_blank = time.time()
+                if i % 25 == 24:  # the night changes: a fresh dark picture now and then
+                    base, thr = dark_base()
+            if self.cam_cancel.is_set():
+                update(state="idle", msg="Scan stopped")
+                return
+            if not any(pts):
+                raise RuntimeError("the camera didn't see any section light up. Is it pointing at the reindeer?")
+            taps, crop = cam_to_taps(pts)
+            self.cam_snap = snap
+            update(state="done", i=len(secs), pts=pts, msg=f"Found {len(pts) - misses} of {len(pts)} sections",
+                   result={"mac": mac, "px": px, "size": size, "taps": taps, "crop": crop,
+                           "found": len(pts) - misses, "n": len(pts), "t": int(time.time() * 1000)})
+            log_event(f"Camera scan of {mac}: found {len(pts) - misses} of {len(pts)} sections")
+            ok = True
+        except Exception as e:  # noqa: BLE001  (shown on the map screen)
+            update(state="failed", msg=f"Scan failed: {e}")
+            log_event(f"Camera scan of {mac} failed: {e}", "WARN")
+        finally:
+            cam.busy = False
+            cam.used = time.time()
+            cam._apply_exp()
+            for m in [mac] + others:
+                self.send_line(f"TST {m} start=0 n=0 hold=60")  # effects back on
+            if not ok and st.get("state") == "scanning":
+                update(state="idle")
 
     # ---------- scene chain ----------
 
@@ -989,6 +1541,9 @@ def serial_worker(hub, port_arg):
         time.sleep(2)
 
 
+DEMO_LIT = {}  # demo reindeer mac -> (start, n, when, px) of the section the map setup lit
+
+
 def demo_worker(hub):
     """Pretend to be a bridge with four reindeer, one of which drops out now and then."""
     names = ["Dasher", "Dancer", "Prancer", "Rudolph"]
@@ -1090,6 +1645,13 @@ def demo_worker(hub):
                                    "r": [int(x) for x in kv["r"].split(",")]}
             threading.Timer(0.3, hub.on_line, args=(json.dumps(demo_scenes[target]),)).start()
             return
+        if cmd == "TST" and target in nodes:  # what the demo camera sees lit
+            kv = dict(a.split("=", 1) for a in args)
+            if int(kv.get("n", 0)):
+                DEMO_LIT[target] = (int(kv.get("start", 0)), int(kv["n"]), time.time(), nodes[target]["px"])
+            else:
+                DEMO_LIT.pop(target, None)
+            return
         if cmd in ("TST", "HIL"):
             return
         for mac, n in nodes.items():
@@ -1184,7 +1746,12 @@ class Scheduler:
     Entry: {"id", "name", "on": true, "time": "HH:MM", "days": [0..6] (Mon = 0,
     empty = every day), "from": "MM-DD" | "", "to": "MM-DD" | "", "once": false,
     "target": "*" | "chain" | [mac, ...],
-    "act": {"on": 1 | 0 | None, "fx", "spd", "bri", "r", "g", "b", "w"}}
+    "act": {"on": 1 | 0 | None, "fx", "spd", "bri", "r", "g", "b", "w"},
+    "sweep": 0 | 1 | -1, "sweepsec": 2..60}
+    sweep (only for "turn on"): the lights come on along the scene chain
+    (1 = chain order, -1 = backwards) over sweepsec seconds, straight into the
+    chosen look. Nodes with firmware built 2026-12-07 20:40 or later (and a bridge as new)
+    sweep pixel by pixel along the mapped line; older ones step deer by deer.
     """
     FIELDS = ("on", "fx", "spd", "bri", "r", "g", "b", "w")
 
@@ -1249,7 +1816,9 @@ class Scheduler:
                 "on": bool(e.get("on", True)), "time": tm,
                 "days": sorted({int(d) for d in e.get("days", []) if 0 <= int(d) <= 6}),
                 "from": self._md(e.get("from")), "to": self._md(e.get("to")),
-                "once": bool(e.get("once")), "target": tgt, "act": act}
+                "once": bool(e.get("once")), "target": tgt, "act": act,
+                "sweep": max(-1, min(1, int(e.get("sweep") or 0))) if act.get("on") == 1 else 0,
+                "sweepsec": max(2, min(60, int(e.get("sweepsec") or 6)))}
 
     def _today(self, e, now):
         if e["days"] and now.tm_wday not in e["days"]:
@@ -1292,15 +1861,19 @@ class Scheduler:
                 # Saved after its time today: don't run it until its next day
                 if e["time"] <= time.strftime("%H:%M"):
                     self.fired[e["id"]] = time.strftime("%Y-%m-%d")
+            elif kind == "schedtest":  # run an entry now without saving it
+                e = self._clean(body.get("entry") or {})
             elif kind == "scheddel":
                 self.entries = [x for x in self.entries if x["id"] != str(body.get("id"))]
                 self.fired.pop(str(body.get("id")), None)
-            self._save()
-            e = next((x for x in self.entries if x["id"] == str(body.get("id"))), None)
-        if kind == "schedrun":
+            if kind != "schedtest":
+                self._save()
+                e = next((x for x in self.entries if x["id"] == str(body.get("id"))), None)
+        if kind in ("schedrun", "schedtest"):
             if not e:
                 raise ValueError("no such entry")
-            self._do(e)
+            # in the background: a sweep takes a few seconds
+            threading.Thread(target=lambda: (self._do(e), self.hub.broadcast()), daemon=True).start()
 
     def _targets(self, e):
         if e["target"] == "*":
@@ -1310,8 +1883,76 @@ class Scheduler:
                 return [m for m, n in self.hub.nodes.items() if n.get("chain") is not None]
         return list(e["target"])
 
+    def _sweep_order(self, e):
+        """Target reindeer in scene chain order (reindeer not in the chain go last)."""
+        with self.hub.lock:
+            nodes = dict(self.hub.nodes)
+        macs = list(nodes) if e["target"] == "*" else self._targets(e)
+        inchain = sorted((m for m in macs if m in nodes and nodes[m].get("chain") is not None),
+                         key=lambda m: (nodes[m]["chain"], nodes[m].get("order", 0)))
+        if e["sweep"] < 0:
+            inchain.reverse()
+        return inchain, [m for m in macs if m not in inchain]
+
+    SWEEP_FW = (2026, 12, 7, 20, 40)  # firmware built on/after this (PC local time) sweeps pixel by pixel
+
+    def _sweep_fw(self, build):
+        try:
+            t = time.strptime(" ".join(str(build).split()), "%b %d %Y %H:%M:%S")
+            return (t.tm_year, t.tm_mon, t.tm_mday, t.tm_hour, t.tm_min) >= self.SWEEP_FW
+        except (TypeError, ValueError):
+            return False
+
+    def _do_sweep(self, e):
+        """New firmware sweeps pixel by pixel along the scene line (one command,
+        each node runs the front itself). Older boards, or an older bridge, get
+        the deer-by-deer version: look loaded dark, then on one by one."""
+        steps, rest = self._sweep_order(e)
+        look = {k: v for k, v in e["act"].items() if k != "on"}
+        if not steps + rest:
+            return
+        with self.hub.lock:
+            bridge_ok = self._sweep_fw(self.hub.bridge.get("build"))
+            px = {m for m in steps + rest if bridge_ok and self._sweep_fw(self.hub.nodes.get(m, {}).get("build"))}
+        code = 0x80 | (0x40 if e["sweep"] < 0 else 0) | min(63, e["sweepsec"])
+
+        def send(mac, **kw):
+            try:
+                self.hub.command({"cmd": "set", "mac": mac, **kw})
+            except ValueError:
+                pass
+            time.sleep(0.15)  # a moment between reindeer, so the radio isn't flooded
+
+        old = [m for m in steps + rest if m not in px]
+        for mac in old:  # load the look with the lights off, so each starts straight into it
+            send(mac, on=0, **look)
+        if old:
+            time.sleep(0.6)  # let the ~300 ms fade-out finish
+        t0 = time.monotonic()
+        for mac in [m for m in steps + rest if m in px]:  # in sweep order: tiny start skew
+            send(mac, on=code, **look)
+        gap = e["sweepsec"] / max(1, len(steps) - 1) if len(steps) > 1 else 0
+        for i, mac in enumerate(steps):
+            if mac in px:
+                continue
+            time.sleep(max(0, t0 + i * gap - time.monotonic()))
+            send(mac, on=1)
+        if any(m not in px for m in rest):
+            time.sleep(max(0, t0 + e["sweepsec"] - time.monotonic()))
+            for mac in rest:
+                if mac not in px:
+                    send(mac, on=1)
+        if px:  # the dashboard shows plain "on" once the sweep has started
+            with self.hub.lock:
+                for m in px:
+                    if m in self.hub.nodes:
+                        self.hub.nodes[m]["on"] = 1
+
     def _do(self, e):
-        log_event(f"Schedule: {e['name'] or e['time']} -> {e['act']}")
+        log_event(f"Schedule: {e['name'] or e['time']} -> {e['act']}"
+                  + (f" (sweep {'forward' if e['sweep'] > 0 else 'backward'}, {e['sweepsec']} s)" if e.get("sweep") else ""))
+        if e.get("sweep") and e["act"].get("on") == 1:
+            return self._do_sweep(e)
         for mac in self._targets(e):
             try:
                 self.hub.command({"cmd": "set", "mac": mac, **e["act"]})
@@ -1375,6 +2016,29 @@ def make_handler(hub):
                         return self._send(200, fh.read(), "text/plain; charset=utf-8")
                 except OSError:
                     return self._send(404, "no log yet", "text/plain")
+            if path == "/api/cam.jpg":  # newest live picture; asking keeps the camera on
+                cam = hub.cam
+                if not cam or not cam.want():
+                    return self._send(503, "no camera", "text/plain")
+                t = time.time()
+                while cam.jpeg is None and time.time() - t < 5 and cam.running():
+                    time.sleep(0.1)
+                data, ctype = cam.snapshot()
+                return self._send(200, data, ctype) if data else self._send(503, cam.err or "no picture", "text/plain")
+            if path == "/api/cam/snap":  # picture from the last scan
+                if not hub.cam_snap:
+                    return self._send(404, "no scan yet", "text/plain")
+                return self._send(200, *hub.cam_snap)
+            if path == "/api/cam/map":  # picture behind a camera-made map: ?mac=..
+                q = dict(p.split("=", 1) for p in self.path.partition("?")[2].split("&") if "=" in p)
+                mac = q.get("mac", "").replace("%3A", ":").replace("%3a", ":").upper()
+                with hub.lock:
+                    mc = ((hub.nodes.get(mac) or {}).get("map") or {}).get("cam") or {}
+                fn = os.path.join(CAM_DIR, os.path.basename(mc.get("file", "")))
+                if not mc or not os.path.isfile(fn):
+                    return self._send(404, "no picture", "text/plain")
+                with open(fn, "rb") as fh:
+                    return self._send(200, fh.read(), "image/bmp" if fn.endswith(".bmp") else "image/jpeg")
             if path == "/":
                 path = "/index.html"
             f = os.path.normpath(os.path.join(STATIC, path.lstrip("/")))
@@ -1457,6 +2121,7 @@ def main():
     signal.signal(signal.SIGTERM, stop)
 
     hub = Hub()
+    hub.cam = DemoCamera(DEMO_LIT) if args.demo else Camera()
     worker = demo_worker if args.demo else serial_worker
     wargs = (hub,) if args.demo else (hub, args.port)
     threading.Thread(target=worker, args=wargs, daemon=True, name="serial").start()

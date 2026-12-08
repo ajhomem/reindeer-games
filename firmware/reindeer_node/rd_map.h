@@ -45,7 +45,8 @@ struct PixelMap {
 // Collects the parts of one map upload
 struct PixelMapRx {
   uint16_t session = 0;
-  uint8_t parts = 0, have = 0;
+  uint8_t parts = 0;
+  uint32_t have = 0;  // bit p = part p arrived
   uint16_t span = 0;
   uint8_t counts[MAP_PARTS] = {};
   MapAnchor a[MAP_MAX];
@@ -73,8 +74,8 @@ struct PixelMapRx {
     }
     memcpy(&a[m.part * MAP_PER_MSG], m.a, m.count * sizeof(MapAnchor));
     counts[m.part] = m.count;
-    have |= 1 << m.part;
-    if (have != (1 << parts) - 1) return false;
+    have |= 1UL << m.part;
+    if (have != (1UL << parts) - 1) return false;
     // Every part but the last must be full, so the anchors join up
     uint16_t total = 0;
     for (uint8_t p = 0; p < parts; p++) {
@@ -82,7 +83,7 @@ struct PixelMapRx {
       total += counts[p];
     }
     have = 0;
-    PixelMap t;
+    static PixelMap t;  // 3 KB: kept off the stack
     t.count = total;
     t.span = span ? span : 1;
     t.session = session;

@@ -28,7 +28,7 @@
 // sits on the reindeer. Effects then run across the reindeer instead of along
 // the strip, so folded or overlapping parts show the same colors. Mapping is
 // done on the touch screen: the node lights one section at a time (MSG_TEST)
-// and you tap where it is. Serial 'm' prints the map.
+// and Albert taps where it is. Serial 'm' prints the map.
 //
 // Reins and scene chain: a second strip on GPIO17 (REINS_PIN) lights the reins
 // from this reindeer to the next one. The Pi can put every reindeer and its
@@ -48,6 +48,9 @@
 #include <esp_wifi.h>
 #include <Preferences.h>
 #include <Adafruit_NeoPixel.h>
+#include <esp_system.h>
+#include <esp_task_wdt.h>
+#include <esp_core_dump.h>
 #include "protocol.h"
 #include "rd_ota.h"
 #include "rd_map.h"
@@ -84,6 +87,25 @@ const uint32_t NEIGHBOR_MS = 3000;     // how often to report neighbours
 const uint32_t NEIGHBOR_FRESH_MS = 10000;  // forget a neighbour not heard for this long
 const uint32_t INFO_MS = 10000;        // how often to report the firmware build
 const uint32_t MAPST_MS = 10000;       // how often to report the pixel map and scene
+const uint32_t DIAG_MS = 30000;        // how often to report health (reset reason, heap, ...)
+const uint32_t WDT_MS = 20000;         // loop() stuck this long = restart, reported as a watchdog reset
+
+// Health report (MSG_DIAG). diagCrumb lives in RTC memory, which keeps its
+// value through a watchdog or crash reset (not a power cut), so after such a
+// reset the node can say which step of loop() it was stuck in.
+RTC_NOINIT_ATTR uint8_t diagCrumb;
+#define CRUMB(x) (diagCrumb = (x))
+uint8_t bootReason = 0, bootCrumb = 0;
+uint16_t bootCount = 0;
+uint16_t sendFails = 0, linkLost = 0;
+uint32_t maxLoopMs = 0;
+
+// Crash snapshot from flash (core dump summary), reported with the first
+// CRASH_REPORTS health reports and then erased
+const uint8_t CRASH_REPORTS = 10;
+CrashMsg crash;
+uint8_t crashLeft = 0;
+
 
 // Software current cap (see the power plan): about 12 A per module.
 // WS2814 12 V draws roughly 16 mA per channel per pixel at full value.
@@ -171,6 +193,34 @@ bool statusDirty = true;
 uint32_t saveAt = 0;        // when to write settings to flash (0 = nothing pending)
 uint32_t identifyUntil = 0;
 float level = 0;            // fade level 0..1 for smooth on/off
+// Sweep on: lights come on along the scene line from one end to the other
+bool sweeping = false;
+bool sweepBack = false;
+uint32_t sweepStart = 0, sweepMs = 0;
+const uint32_t SWEEP_EDGE = 6000;  // soft edge of the sweep front, in line units (65536 = whole line)
+
+// Every ESP-NOW send goes through here, so refused sends are counted
+esp_err_t nowSend(const uint8_t *data, size_t len) {
+  esp_err_t e = esp_now_send(RD_ALL, data, len);
+  if (e != ESP_OK && sendFails < 0xFFFF) sendFails++;
+  return e;
+}
+
+const char *resetName(uint8_t r) {
+  switch (r) {
+    case ESP_RST_POWERON: return "power on";
+    case ESP_RST_EXT: return "reset pin";
+    case ESP_RST_SW: return "restart by firmware";
+    case ESP_RST_PANIC: return "crash";
+    case ESP_RST_INT_WDT: return "interrupt watchdog";
+    case ESP_RST_TASK_WDT: return "loop stuck (watchdog)";
+    case ESP_RST_WDT: return "watchdog";
+    case ESP_RST_DEEPSLEEP: return "deep sleep";
+    case ESP_RST_BROWNOUT: return "brownout (supply dipped)";
+    case ESP_RST_SDIO: return "SDIO";
+    default: return "unknown";
+  }
+}
 
 String macStr(const uint8_t *m) {
   char b[18];
@@ -294,7 +344,7 @@ void serviceRelays() {
       b->ms += now - p.rxAt;
       p.rxAt = now;
     }
-    esp_now_send(RD_ALL, p.data, p.len);
+    nowSend(p.data, p.len);
     relayedCount++;
     if (--p.repeats) { p.sendAt = millis() + 10 + esp_random() % 15; i++; }
     else pend[i] = pend[--n];
@@ -314,7 +364,7 @@ void sendStatus() {
   m.uptime = millis() / 1000;
   m.lastSeq = lastSeq;
   strncpy(m.name, nodeName, sizeof(m.name));
-  esp_now_send(RD_ALL, (uint8_t *)&m, sizeof(m));
+  nowSend((uint8_t *)&m, sizeof(m));
 }
 
 uint8_t readNeighbors(NeighborEntry *out, uint8_t max) {
@@ -328,7 +378,7 @@ void sendNeighbors() {
   NeighborMsg m = {};
   rdHeader(m.h, MSG_NEIGHBORS, myMac, RD_ALL, ++msgId);
   m.count = readNeighbors(m.n, RD_MAX_NB);
-  esp_now_send(RD_ALL, (uint8_t *)&m, sizeof(m));
+  nowSend((uint8_t *)&m, sizeof(m));
 }
 
 void sendMapState() {
@@ -338,14 +388,14 @@ void sendMapState() {
   m.count = pmap.count;
   m.span = pmap.span;
   m.crc = pmap.count ? pmap.crc() : 0;
-  esp_now_send(RD_ALL, (uint8_t *)&m, sizeof(m));
+  nowSend((uint8_t *)&m, sizeof(m));
 }
 
 void sendSceneState() {
   SceneMsg m = {};
   rdHeader(m.h, MSG_SCENEST, myMac, RD_ALL, ++msgId);
   m.c = scene;
-  esp_now_send(RD_ALL, (uint8_t *)&m, sizeof(m));
+  nowSend((uint8_t *)&m, sizeof(m));
 }
 
 // ---------- scene chain ----------
@@ -416,7 +466,7 @@ void loadMap() {
   prefs.begin("reindeer", true);
   size_t len = prefs.getBytesLength("map");
   if (len >= 6 && len <= 6 + sizeof(pmap.a) && (len - 6) % sizeof(MapAnchor) == 0) {
-    uint8_t buf[6 + sizeof(pmap.a)];
+    static uint8_t buf[6 + sizeof(pmap.a)];  // 3 KB: kept off the stack
     prefs.getBytes("map", buf, len);
     memcpy(&pmap.count, buf, 2);
     memcpy(&pmap.span, buf + 2, 2);
@@ -457,7 +507,7 @@ void sendOtaReq(uint16_t session, uint16_t base, uint32_t mask, uint8_t state, u
   m.mask = mask;
   m.state = state;
   m.err = err;
-  esp_now_send(RD_ALL, (uint8_t *)&m, sizeof(m));
+  nowSend((uint8_t *)&m, sizeof(m));
   if (state != OTA_ST_NEED) delay(15);  // DONE/FAIL go out three times; space them
 }
 
@@ -467,7 +517,54 @@ void sendInfo() {
   m.otaErr = otaState.err;
   m.otaCount = otaState.count;
   strncpy(m.build, FW_BUILD, sizeof(m.build));
-  esp_now_send(RD_ALL, (uint8_t *)&m, sizeof(m));
+  nowSend((uint8_t *)&m, sizeof(m));
+}
+
+void sendDiag() {
+  DiagMsg m = {};
+  rdHeader(m.h, MSG_DIAG, myMac, RD_ALL, ++msgId);
+  m.reset = bootReason;
+  m.crumb = bootCrumb;
+  m.boots = bootCount;
+  m.heapKb = ESP.getFreeHeap() / 1024;
+  m.minHeapKb = ESP.getMinFreeHeap() / 1024;
+  m.maxLoopMs = maxLoopMs > 0xFFFF ? 0xFFFF : maxLoopMs;
+  m.sendFails = sendFails;
+  m.linkLost = linkLost;
+  uint32_t since = lastBeaconAt ? (millis() - lastBeaconAt) / 1000 : 0xFFFF;
+  m.noBeaconS = since > 0xFFFF ? 0xFFFF : since;
+  nowSend((uint8_t *)&m, sizeof(m));
+  maxLoopMs = 0;
+  sendFails = 0;
+  if (crashLeft) {
+    delay(20);  // don't send the two on top of each other
+    rdHeader(crash.h, MSG_CRASH, myMac, RD_ALL, ++msgId);
+    nowSend((uint8_t *)&crash, sizeof(crash));
+    if (--crashLeft == 0) esp_core_dump_image_erase();
+  }
+}
+
+// Read the crash snapshot the ESP32 saved to flash, if there is one
+void loadCrash() {
+  if (esp_core_dump_image_check() != ESP_OK) return;
+  static esp_core_dump_summary_t s;  // big: kept off the stack
+  if (esp_core_dump_get_summary(&s) != ESP_OK) return;
+  memset(&crash, 0, sizeof(crash));
+  crash.boots = bootCount;
+  strncpy(crash.task, s.exc_task, sizeof(crash.task));
+  crash.pc = s.exc_pc;
+  crash.cause = s.ex_info.exc_cause;
+  crash.depth = s.exc_bt_info.depth > RD_CRASH_BT ? RD_CRASH_BT : s.exc_bt_info.depth;
+  crash.corrupted = s.exc_bt_info.corrupted;
+  for (uint8_t i = 0; i < crash.depth; i++) crash.bt[i] = s.exc_bt_info.bt[i];
+  for (uint8_t i = 0; i < 4; i++) {  // app_elf_sha256 is hex text
+    char hx[3] = {s.app_elf_sha256[2 * i], s.app_elf_sha256[2 * i + 1], 0};
+    crash.elf[i] = strtoul(hx, nullptr, 16);
+  }
+  crashLeft = CRASH_REPORTS;
+  Serial.printf("Crash snapshot: task %s, pc 0x%08lx, backtrace", crash.task, (unsigned long)crash.pc);
+  for (uint8_t i = 0; i < crash.depth; i++) Serial.printf(" 0x%08lx", (unsigned long)crash.bt[i]);
+  Serial.println();
 }
 
 void serviceOta() {
@@ -599,6 +696,22 @@ Pos pixelPos(uint8_t s, uint16_t i, uint16_t n, bool local) {
   return p;
 }
 
+// Where a pixel sits for the sweep: 0..65535 along the scene line, the map
+// line, or the strip
+uint16_t sweepX(uint8_t s, uint16_t i, uint16_t n) {
+  if (scene.total) return pixelPos(s, i, n, false).hp;
+  if (s == 0 && pmap.count && mapU[i] != MAP_OFF) return mapU[i];
+  return n > 1 ? (uint32_t)i * 65535 / (n - 1) : 0;
+}
+
+// Brightness kk scaled by how far the sweep front has got past this pixel
+uint16_t sweepK(uint16_t kk, uint32_t front, uint16_t x) {
+  uint32_t px = sweepBack ? 65535 - x : x;
+  if (front <= px) return 0;
+  uint32_t d = front - px;
+  return d >= SWEEP_EDGE ? kk : (uint16_t)(kk * d / SWEEP_EDGE);
+}
+
 // Color of one pixel for the current effect, before brightness k
 void effectAt(const Pos &p, uint64_t t, uint32_t spd, uint16_t k, uint8_t c[4], uint16_t &kk) {
   kk = k;
@@ -677,13 +790,21 @@ void render() {
   bool local = st.fx == FX_MAPVIEW;
   uint8_t c[4];
   uint16_t kk;
+  uint32_t front = 0;
+  if (sweeping) {
+    uint32_t el = millis() - sweepStart;
+    if (el >= sweepMs || !st.on) sweeping = false;
+    else front = (uint32_t)((uint64_t)el * (65536 + SWEEP_EDGE) / sweepMs);
+  }
   for (uint16_t i = 0; i < n; i++) {
     effectAt(pixelPos(0, i, n, local), t, spd, k, c, kk);
+    if (sweeping) kk = sweepK(kk, front, sweepX(0, i, n));
     if (hiliteUntil && hilited(i)) kk = 255;  // section picked on the map screen
     strip.setPixelColor(i, scale8(c[0], kk), scale8(c[1], kk), scale8(c[2], kk), scale8(c[3], kk));
   }
   for (uint16_t i = 0; i < rn; i++) {
     effectAt(pixelPos(1, i, rn, local), t, spd, k, c, kk);
+    if (sweeping) kk = sweepK(kk, front, sweepX(1, i, rn));
     reins.setPixelColor(i, scale8(c[0], kk), scale8(c[1], kk), scale8(c[2], kk), scale8(c[3], kk));
   }
 
@@ -763,15 +884,85 @@ void printStatus() {
   uint8_t n = readNeighbors(nb, 8);
   Serial.printf("Firmware %s, last update result %d%s\n", FW_BUILD, otaState.err,
                 otaRx.active ? ", update in progress" : "");
+  Serial.printf("Start #%u, last restart: %s%s, free heap %u KB (lowest %u KB), longest loop %lu ms, "
+                "bridge lost %u times\n", bootCount, resetName(bootReason), bootCrumb ? " (stuck step shown to Pi)" : "",
+                (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(ESP.getMinFreeHeap() / 1024),
+                (unsigned long)maxLoopMs, linkLost);
   Serial.printf("Hears %d board%s directly:\n", n, n == 1 ? "" : "s");
   for (uint8_t i = 0; i < n; i++) Serial.printf("  %s  %d dBm\n", macStr(nb[i].mac).c_str(), nb[i].rssi);
   printScene();
 }
 
+// ---------- radio ----------
+
+void startRadio() {
+  if (esp_now_init() != ESP_OK) {
+    Serial.println("ESP-NOW init failed, restarting");
+    delay(1000);
+    ESP.restart();
+  }
+  esp_now_register_recv_cb(onRecv);
+  esp_now_peer_info_t p = {};
+  memcpy(p.peer_addr, RD_ALL, 6);
+  p.channel = RD_CHANNEL;
+  p.encrypt = false;
+  esp_now_add_peer(&p);
+  if (!rdRadioSetup()) Serial.println("Long Range / TX power setting refused, using normal rate");
+}
+
+// Self-repair for a radio that goes quiet: twice now a node stopped being
+// heard, then locked up minutes later. If the bridge beacon (twice a second)
+// has been missing for RADIO_RESET_MS after it was heard, restart the radio;
+// if that brings nothing back within RADIO_REBOOT_MS, restart the node. A
+// node whose bridge is really gone (Pi off) restarts at most once, since it
+// only acts after hearing the bridge. The next start reports it to the Pi.
+const uint32_t RADIO_RESET_MS = 20000;
+const uint32_t RADIO_REBOOT_MS = 45000;
+uint16_t radioResets = 0;
+
+void checkRadio() {
+  static uint32_t resetAt = 0;  // when the radio was last restarted for this silence
+  if (!lastBeaconAt || otaRx.active) { resetAt = 0; return; }
+  uint32_t quiet = millis() - lastBeaconAt;
+  if (quiet < RADIO_RESET_MS) { resetAt = 0; return; }
+  if (!resetAt) {
+    Serial.printf("No bridge beacon for %lu s: restarting the radio\n", (unsigned long)(quiet / 1000));
+    CRUMB(DIAG_RADIO);
+    esp_now_deinit();
+    esp_wifi_stop();
+    esp_wifi_start();
+    esp_wifi_set_channel(RD_CHANNEL, WIFI_SECOND_CHAN_NONE);
+    startRadio();
+    radioResets++;
+    resetAt = millis();
+  } else if (millis() - resetAt >= RADIO_REBOOT_MS) {
+    Serial.println("Radio still silent: restarting the node");
+    saveSettings();
+    CRUMB(DIAG_RADIO);  // the next start reports "radio silent"
+    delay(50);
+    ESP.restart();
+  }
+}
+
 // ---------- main ----------
 
 void setup() {
+  // Why did we start? Read before anything can overwrite the crumb.
+  bootReason = esp_reset_reason();
+  bool crashed = bootReason == ESP_RST_PANIC || bootReason == ESP_RST_INT_WDT ||
+                 bootReason == ESP_RST_TASK_WDT || bootReason == ESP_RST_WDT;
+  bootCrumb = crashed && diagCrumb <= DIAG_RADIO ? diagCrumb :
+              (bootReason == ESP_RST_SW && diagCrumb == DIAG_RADIO) ? DIAG_RADIO : 0;
+  CRUMB(DIAG_SETUP);
   Serial.begin(115200);
+  prefs.begin("reindeer", false);
+  bootCount = prefs.getUShort("boots", 0) + 1;
+  prefs.putUShort("boots", bootCount);
+  prefs.end();
+  Serial.printf("\nStart #%u, last restart: %s", bootCount, resetName(bootReason));
+  if (bootCrumb) Serial.printf(" (in step %u)", bootCrumb);
+  Serial.println();
+  loadCrash();
   pinMode(LINK_LED_PIN, OUTPUT);
   pinMode(STATE_LED_PIN, OUTPUT);
   pinMode(BOOT_BTN_PIN, INPUT_PULLUP);
@@ -796,30 +987,45 @@ void setup() {
   applyStrip();
   digitalWrite(STATE_LED_PIN, st.on);
 
-  if (esp_now_init() != ESP_OK) {
-    Serial.println("ESP-NOW init failed, restarting");
-    delay(1000);
-    ESP.restart();
-  }
-  esp_now_register_recv_cb(onRecv);
-  esp_now_peer_info_t p = {};
-  memcpy(p.peer_addr, RD_ALL, 6);
-  p.channel = RD_CHANNEL;
-  p.encrypt = false;
-  esp_now_add_peer(&p);
-  if (!rdRadioSetup()) Serial.println("Long Range / TX power setting refused, using normal rate");
+  startRadio();
 
   Serial.printf("\nReindeer node \"%s\" (%s), channel %d%s\n", nodeName, macStr(myMac).c_str(), RD_CHANNEL, RD_LONG_RANGE ? ", long range" : "");
   Serial.println("BOOT/'t' toggles, GPIO19/'1' on, GPIO21/'0' off, 'f' next effect, 's' status, 'm' pixel map, 'c' scene");
-  identifyUntil = millis() + 1500;  // boot test: blink + color-order check
+  // Boot test: blink + color-order check. Skipped after the node restarted
+  // itself for a silent radio, so a self-repair doesn't flash the lights.
+  if (bootCrumb != DIAG_RADIO) identifyUntil = millis() + 1500;
+
+  // Watchdog: if loop() stops coming round for WDT_MS, restart. The next start
+  // then reports "loop stuck" and the step it was in, instead of the node just
+  // going quiet. Long enough for a firmware update's flash writes.
+  esp_task_wdt_config_t wdt = {};
+  wdt.timeout_ms = WDT_MS;
+  wdt.idle_core_mask = 0;
+  wdt.trigger_panic = true;
+  if (esp_task_wdt_reconfigure(&wdt) != ESP_OK) esp_task_wdt_init(&wdt);
+  enableLoopWDT();
 }
 
 void loop() {
   static uint32_t lastFrame = 0, lastStatus = 0, lastNeighbors = 0, lastInfo = 0, lastMapSt = 0;
+  static uint32_t lastDiag = 0, loopAt = 0;
+  static bool wasLinked = false;
 
+  uint32_t now0 = millis();
+  if (loopAt && now0 - loopAt > maxLoopMs) maxLoopMs = now0 - loopAt;
+  loopAt = now0;
+  bool isLinked = linked();
+  if (wasLinked && !isLinked && linkLost < 0xFFFF) linkLost++;
+  wasLinked = isLinked;
+
+  checkRadio();
+  CRUMB(DIAG_RELAY);
   serviceRelays();
+  CRUMB(DIAG_OTA);
   serviceOta();
+  CRUMB(DIAG_MAP);
   serviceMap();
+  CRUMB(DIAG_CMD);
 
   // Trial run of new firmware: keep it once the bridge is heard, else go back
   if (linked()) rdOtaGood(otaState);
@@ -831,7 +1037,19 @@ void loop() {
     portENTER_CRITICAL(&mux);
     m = inSet; pendSet = false;
     portEXIT_CRITICAL(&mux);
-    if (m.mask & F_ON) st.on = m.st.on;
+    if (m.mask & F_ON) {
+      if (m.st.on & SET_SWEEP) {  // turn on with a sweep along the line
+        sweeping = true;
+        sweepBack = m.st.on & SET_SWEEP_BACK;
+        sweepMs = (uint32_t)max(1, m.st.on & SET_SWEEP_SECS) * 1000UL;
+        sweepStart = millis();
+        st.on = 1;
+        level = 1;  // the sweep front does the fading in
+      } else {
+        st.on = m.st.on ? 1 : 0;
+        sweeping = false;
+      }
+    }
     if (m.mask & F_COLOR) { st.r = m.st.r; st.g = m.st.g; st.b = m.st.b; st.w = m.st.w; }
     if (m.mask & F_BRI) st.bri = m.st.bri;
     if ((m.mask & F_FX) && m.st.fx < FX_COUNT) st.fx = m.st.fx;
@@ -889,6 +1107,7 @@ void loop() {
   }
 
   // Local buttons and serial
+  CRUMB(DIAG_SERIAL);
   if (bootBtn.pressed()) setOn(!st.on, "BOOT");
   if (onBtn.pressed()) setOn(true, "ON button");
   if (offBtn.pressed()) setOn(false, "OFF button");
@@ -914,8 +1133,10 @@ void loop() {
     float target = st.on ? 1.0f : 0.0f;
     level += (target - level) * 0.15f;  // ~300 ms fade
     if (fabsf(target - level) < 0.005f) level = target;
+    CRUMB(DIAG_RENDER);
     render();
     if (ANALOG_RGB_TEST) showTestLed();
+    CRUMB(DIAG_SHOW);
     strip.show();
     if (scene.reinsPx) reins.show();
     // Link LED: solid when the Pi bridge is heard, slow blink when not
@@ -923,6 +1144,7 @@ void loop() {
   }
 
   // Status heartbeat, and right away after a change
+  CRUMB(DIAG_SEND);
   if (statusDirty || millis() - lastStatus >= STATUS_MS) {
     statusDirty = false;
     lastStatus = millis();
@@ -952,11 +1174,21 @@ void loop() {
     sendSceneState();
   }
 
+  // Health report, 4 s after boot and then every 30 s, kept away from the status
+  if (((lastDiag == 0 && millis() > 4000) || (lastDiag && millis() - lastDiag >= DIAG_MS)) &&
+      millis() - lastStatus >= STATUS_MS / 4) {
+    lastDiag = millis();
+    sendDiag();
+  }
+
+  CRUMB(DIAG_RELAY);
   serviceRelays();
 
   if (saveAt && (int32_t)(millis() - saveAt) >= 0) {
     saveAt = 0;
+    CRUMB(DIAG_SAVE);
     saveSettings();
   }
+  CRUMB(DIAG_NONE);
   delay(2);
 }

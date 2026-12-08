@@ -155,7 +155,14 @@ Pi's clock (shown at the top of the screen), on chosen weekdays, all year or onl
 between two dates (a season can run over New Year, e.g. Nov 28 to Jan 6). It can
 turn lights on with a look, change the look (lights that are off stay off), or
 turn them off, for all reindeer, the scene chain or chosen reindeer. "Runs once"
-switches the timer off after it runs. "Test now" sends the look right away.
+switches the timer off after it runs. "Test now" runs the timer right away.
+
+**Sweep on**: a "Turn on" timer can start "All at once", "Sweep →" (scene chain
+order) or "Sweep ←" (backwards) over 3, 6, 10 or 20 s. The lights come on pixel
+by pixel along the mapped scene line, straight into the chosen animation, reins
+included. It needs node and bridge firmware built 2026-12-07 20:40 or later
+(SET `on=` values of 128+ carry the sweep: bit 6 = backwards, bits 0-5 =
+seconds); reindeer on older firmware come on deer by deer instead.
 Timers live in ~/reindeer/schedule.json. A timer whose time passed while the Pi
 was off is not run late (the reindeer keep their last state).
 
