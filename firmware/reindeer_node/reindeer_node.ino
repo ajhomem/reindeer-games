@@ -143,6 +143,7 @@ const char *CCT_WHITE_NAMES[] = {"warm", "cool", "both", "neutral"};
 // same 4000 bytes as 1000 RGBW pixels
 const uint16_t CCT_MAX_PIXELS = 666;
 
+struct Pos;  // defined below; the Arduino IDE puts its automatic prototypes right here
 bool orderValid(uint8_t o) { return o < ORDER_COUNT || (o >= CCT_BASE && o < CCT_BASE + CCT_COUNT); }
 
 const char *FX_NAMES[] = {"solid", "breathe", "rainbow", "chase", "twinkle", "candy cane", "map colors"};
