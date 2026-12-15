@@ -375,6 +375,7 @@ input[type=range]::-moz-range-thumb{width:30px;height:30px;border-radius:50%;bac
 <script>
 const $ = id => document.getElementById(id);
 const CCT_BASE = 32, TEMP_BASE = 224, TEMP_STEPS = 32;  // RGBCCT strips, same numbers as the node firmware
+const CCT_WARM_K = 3000, CCT_COOL_K = 6000;               // white chips of the RGBCCT strip
 if (new URLSearchParams(location.search).has("kiosk")) document.body.classList.add("kiosk");
 document.addEventListener("contextmenu", e => e.preventDefault());
 // Touch-optimized for the 7" 800x480 DSI screen. labwc sends its touches as mouse
@@ -520,7 +521,8 @@ function renderSheet(){
   if (cctOn) {
     const t = wtGet(n.mac);
     if(document.activeElement!==$("sT")) $("sT").value = t;
-    $("vT").textContent = t===0 ? "Warm" : t===TEMP_STEPS-1 ? "Cool" : Math.round(t*100/(TEMP_STEPS-1))+"%";
+    // RGBCCT test strip: 3000 K warm white, 6000 K cool white (mixing is roughly linear in between)
+    $("vT").textContent = Math.round((CCT_WARM_K + (CCT_COOL_K-CCT_WARM_K)*t/(TEMP_STEPS-1))/100)*100;
   }
   setHTML("fxs", S.fx.map((f,i)=>`<button data-fx="${i}" class="${n.fx===i?"sel":""}">${f}</button>`).join(""));
 }
