@@ -359,6 +359,14 @@ input[type=range]::-moz-range-thumb{width:30px;height:30px;border-radius:50%;bac
     </div>
     <div class="row" style="margin:0"><span style="min-width:90px;color:var(--mute)">Color order</span><span id="ordRow" style="display:contents"></span>
       <button id="forget" style="margin-left:auto">Remove</button></div>
+    <!-- RGBCCT strips: two WS2811 chips per pixel (color chip + warm/cool white chip) -->
+    <div id="cctRows" style="display:none;margin-top:8px">
+      <div class="row"><span style="min-width:90px;color:var(--mute)">Color chip</span><span id="cctRgb" style="display:contents"></span></div>
+      <div class="row"><span style="min-width:90px;color:var(--mute)">White chip</span><span id="cctLay" style="display:contents"></span></div>
+      <div class="row"><span style="min-width:90px;color:var(--mute)">White is</span><span id="cctWh" style="display:contents"></span></div>
+      <div class="row" style="margin:0"><span style="min-width:90px;color:var(--mute)">Chip order</span><span id="cctWf" style="display:contents"></span>
+        <span style="color:var(--mute);font-size:13px">Boot test: 5th pixel warm only, 6th cool only. Max 666 pixels.</span></div>
+    </div>
   </div>
 </div>
 <div class="toast" id="toast"></div>
@@ -535,11 +543,35 @@ let draft = {};
 function renderSetup(){
   $("nameField").innerHTML = esc(draft.name)+'<span class="caret"></span>';
   $("pxVal").textContent = draft.px;
-  document.querySelectorAll("#ordRow button").forEach(b=>b.classList.toggle("sel", +b.dataset.ord===draft.ord));
+  const cct = draft.ord>=CCT_BASE, p = cctParts(draft.ord);
+  document.querySelectorAll("#ordRow button").forEach(b=>b.classList.toggle("sel", b.dataset.ord==="cct" ? cct : +b.dataset.ord===draft.ord));
+  $("cctRows").style.display = cct ? "" : "none";
+  for (const k of ["rgb","lay","wh","wf"])
+    document.querySelectorAll(`[data-cct="${k}"]`).forEach(b=>b.classList.toggle("sel", cct && +b.dataset.v===p[k]));
 }
-$("ordRow").insertAdjacentHTML("beforeend", ["GRBW","RGBW","WRGB","RBGW","GRB"].map((o,i)=>`<button data-ord="${i}">${o}</button>`).join(""));
-$("ordRow").onclick = e=>{ const b=e.target.closest("[data-ord]"); if(b){ draft.ord=+b.dataset.ord; renderSetup(); } };
-document.querySelectorAll("[data-px]").forEach(b=>b.onclick=()=>{ draft.px=Math.max(1,Math.min(1000,draft.px+ +b.dataset.px)); renderSetup(); });
+// RGBCCT color orders (same numbers as the node firmware):
+// ord = 32 + rgb + 6*layout + 24*white + 96*whiteFirst
+const CCT_BASE = 32;
+const cctParts = o=>{ const v=Math.max(0,o-CCT_BASE); return {rgb:v%6, lay:Math.floor(v/6)%4, wh:Math.floor(v/24)%4, wf:Math.floor(v/96)%2}; };
+const cctOrd = p=>CCT_BASE + p.rgb + 6*p.lay + 24*p.wh + 96*p.wf;
+const CCT_OPTS = {
+  rgb: ["RGB","GRB","BRG","RBG","GBR","BGR"],
+  lay: ["Warm · Cool · –","Cool · Warm · –","– · Warm · Cool","– · Cool · Warm"],
+  wh:  ["Warm","Cool","Both","Neutral (half each)"],
+  wf:  ["Color chip first","White chip first"]};
+const CCT_ROW = {rgb:"cctRgb", lay:"cctLay", wh:"cctWh", wf:"cctWf"};
+for (const k in CCT_OPTS) {
+  $(CCT_ROW[k]).insertAdjacentHTML("beforeend", CCT_OPTS[k].map((o,i)=>`<button data-cct="${k}" data-v="${i}">${o}</button>`).join(""));
+  $(CCT_ROW[k]).onclick = e=>{ const b=e.target.closest("[data-cct]"); if(!b) return;
+    const p=cctParts(draft.ord); p[k]=+b.dataset.v; draft.ord=cctOrd(p); renderSetup(); };
+}
+$("ordRow").insertAdjacentHTML("beforeend", ["GRBW","RGBW","WRGB","RBGW","GRB"].map((o,i)=>`<button data-ord="${i}">${o}</button>`).join("")
+  + `<button data-ord="cct">RGBCCT</button>`);
+$("ordRow").onclick = e=>{ const b=e.target.closest("[data-ord]"); if(!b) return;
+  if (b.dataset.ord==="cct") { if (draft.ord<CCT_BASE) { draft.ord = draft.lastCct ?? cctOrd({rgb:0,lay:0,wh:2,wf:0}); draft.px=Math.min(draft.px,666); } }
+  else { if (draft.ord>=CCT_BASE) draft.lastCct = draft.ord; draft.ord=+b.dataset.ord; }
+  renderSetup(); };
+document.querySelectorAll("[data-px]").forEach(b=>b.onclick=()=>{ draft.px=Math.max(1,Math.min(draft.ord>=CCT_BASE?666:1000,draft.px+ +b.dataset.px)); renderSetup(); });
 const KEYS = ["1234567890","QWERTYUIOP","ASDFGHJKL-","ZXCVBNM_"];
 let shift = true;
 function renderKb(){
