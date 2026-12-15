@@ -247,6 +247,7 @@ input[type=range]::-moz-range-thumb{width:30px;height:30px;border-radius:50%;bac
       <div class="sl"><b>G</b><input type="range" min="0" max="255" id="sG" style="--trk:linear-gradient(90deg,#222,#3d3)"><span id="vG"></span></div>
       <div class="sl"><b>B</b><input type="range" min="0" max="255" id="sB" style="--trk:linear-gradient(90deg,#222,#47f)"><span id="vB"></span></div>
       <div class="sl"><b>W</b><input type="range" min="0" max="255" id="sW" style="--trk:linear-gradient(90deg,#222,#fff4dc)"><span id="vW"></span></div>
+      <div class="sl" id="slT" style="display:none"><b>K</b><input type="range" min="0" max="31" id="sT" style="--trk:linear-gradient(90deg,#ffa940,#fff4dc,#cfe2ff)"><span id="vT"></span></div>
     </div>
     <div class="col">
       <div class="lbl"><span>Effect</span></div>
@@ -359,12 +360,22 @@ input[type=range]::-moz-range-thumb{width:30px;height:30px;border-radius:50%;bac
     </div>
     <div class="row" style="margin:0"><span style="min-width:90px;color:var(--mute)">Color order</span><span id="ordRow" style="display:contents"></span>
       <button id="forget" style="margin-left:auto">Remove</button></div>
+    <!-- RGBCCT strips: two WS2811 chips per pixel (color chip + warm/cool white chip) -->
+    <div id="cctRows" style="display:none;margin-top:8px">
+      <div class="row"><span style="min-width:90px;color:var(--mute)">Color chip</span><span id="cctRgb" style="display:contents"></span></div>
+      <div class="row"><span style="min-width:90px;color:var(--mute)">White chip</span><span id="cctLay" style="display:contents"></span></div>
+      <div class="row"><span style="min-width:90px;color:var(--mute)">Chips lit</span><span id="cctEx" style="display:contents"></span></div>
+      <div class="row" style="margin:0"><span style="min-width:90px;color:var(--mute)">Chip order</span><span id="cctWf" style="display:contents"></span>
+        <span style="color:var(--mute);font-size:13px">Boot test: 5th pixel warm only, 6th cool only. Max 666 pixels.</span></div>
+    </div>
   </div>
 </div>
 <div class="toast" id="toast"></div>
 
 <script>
 const $ = id => document.getElementById(id);
+const CCT_BASE = 32, TEMP_BASE = 224, TEMP_STEPS = 32;  // RGBCCT strips, same numbers as the node firmware
+const CCT_WARM_K = 3000, CCT_COOL_K = 6000;               // white chips of the RGBCCT strip
 if (new URLSearchParams(location.search).has("kiosk")) document.body.classList.add("kiosk");
 document.addEventListener("contextmenu", e => e.preventDefault());
 // Touch-optimized for the 7" 800x480 DSI screen. labwc sends its touches as mouse
@@ -503,6 +514,16 @@ function renderSheet(){
     if(document.activeElement!==el) el.value = v;
     $("v"+id).textContent = id==="Bri" ? Math.round(v/2.55)+"%" : v;
   }
+  // White temperature (RGBCCT strips only). The node doesn't report it back,
+  // so this screen remembers the last value sent to each reindeer.
+  const cctOn = n._all ? S.nodes.some(x=>x.online && x.ord>=CCT_BASE) : n.ord>=CCT_BASE;
+  $("slT").style.display = cctOn ? "" : "none";
+  if (cctOn) {
+    const t = wtGet(n.mac);
+    if(document.activeElement!==$("sT")) $("sT").value = t;
+    // RGBCCT test strip: 3000 K warm white, 6000 K cool white (mixing is roughly linear in between)
+    $("vT").textContent = Math.round((CCT_WARM_K + (CCT_COOL_K-CCT_WARM_K)*t/(TEMP_STEPS-1))/100)*100;
+  }
   setHTML("fxs", S.fx.map((f,i)=>`<button data-fx="${i}" class="${n.fx===i?"sel":""}">${f}</button>`).join(""));
 }
 
@@ -530,16 +551,56 @@ for(const id in SL){
   el.addEventListener("change", ()=>{ clearTimeout(pend); change(fields()); el.blur(); });
 }
 
+// White temperature slider: 0 = warm .. 31 = cool, sent as ord 224..255
+function wtGet(mac){ const v = localStorage.getItem("wt:"+mac); return v===null ? 16 : +v; }
+{
+  const el = $("sT"); let t=0, pend=null;
+  const send = ()=>{ const v=+el.value;
+    localStorage.setItem("wt:"+cur, v);
+    if(cur==="*") S.nodes.forEach(x=>localStorage.setItem("wt:"+x.mac, v));
+    cmd({cmd:"cfg", mac:cur, ord:TEMP_BASE+v}); renderSheet(); };
+  el.addEventListener("input", ()=>{
+    const now=Date.now();
+    if(now-t>200){ t=now; send(); }
+    else { clearTimeout(pend); pend=setTimeout(()=>{ t=Date.now(); send(); },210); }
+  });
+  el.addEventListener("change", ()=>{ clearTimeout(pend); send(); el.blur(); });
+}
+
 // ---------- setup dialog ----------
 let draft = {};
 function renderSetup(){
   $("nameField").innerHTML = esc(draft.name)+'<span class="caret"></span>';
   $("pxVal").textContent = draft.px;
-  document.querySelectorAll("#ordRow button").forEach(b=>b.classList.toggle("sel", +b.dataset.ord===draft.ord));
+  const cct = draft.ord>=CCT_BASE, p = cctParts(draft.ord);
+  document.querySelectorAll("#ordRow button").forEach(b=>b.classList.toggle("sel", b.dataset.ord==="cct" ? cct : +b.dataset.ord===draft.ord));
+  $("cctRows").style.display = cct ? "" : "none";
+  for (const k of ["rgb","lay","wf","ex"])
+    document.querySelectorAll(`[data-cct="${k}"]`).forEach(b=>b.classList.toggle("sel", cct && +b.dataset.v===p[k]));
 }
-$("ordRow").insertAdjacentHTML("beforeend", ["GRBW","RGBW","WRGB","RBGW","GRB"].map((o,i)=>`<button data-ord="${i}">${o}</button>`).join(""));
-$("ordRow").onclick = e=>{ const b=e.target.closest("[data-ord]"); if(b){ draft.ord=+b.dataset.ord; renderSetup(); } };
-document.querySelectorAll("[data-px]").forEach(b=>b.onclick=()=>{ draft.px=Math.max(1,Math.min(1000,draft.px+ +b.dataset.px)); renderSetup(); });
+// RGBCCT color orders (same numbers as the node firmware):
+// ord = 32 + rgb + 6*layout + 12*whiteFirst + 24*oneChip (32..79)
+// ord 224..255 sets the white temperature instead (see the Tone slider)
+const cctParts = o=>{ const v=Math.max(0,o-CCT_BASE); return {rgb:v%6, lay:Math.floor(v/6)%2, wf:Math.floor(v/12)%2, ex:Math.floor(v/24)%2}; };
+const cctOrd = p=>CCT_BASE + p.rgb + 6*p.lay + 12*p.wf + 24*p.ex;
+const CCT_OPTS = {
+  rgb: ["RGB","GRB","BRG","RBG","GBR","BGR"],
+  lay: ["Warm · Cool · –","Cool · Warm · –"],
+  wf:  ["Color chip first","White chip first"],
+  ex:  ["RGB + white together","RGB or white (less power)"]};
+const CCT_ROW = {rgb:"cctRgb", lay:"cctLay", wf:"cctWf", ex:"cctEx"};
+for (const k in CCT_OPTS) {
+  $(CCT_ROW[k]).insertAdjacentHTML("beforeend", CCT_OPTS[k].map((o,i)=>`<button data-cct="${k}" data-v="${i}">${o}</button>`).join(""));
+  $(CCT_ROW[k]).onclick = e=>{ const b=e.target.closest("[data-cct]"); if(!b) return;
+    const p=cctParts(draft.ord); p[k]=+b.dataset.v; draft.ord=cctOrd(p); renderSetup(); };
+}
+$("ordRow").insertAdjacentHTML("beforeend", ["GRBW","RGBW","WRGB","RBGW","GRB"].map((o,i)=>`<button data-ord="${i}">${o}</button>`).join("")
+  + `<button data-ord="cct">RGBCCT</button>`);
+$("ordRow").onclick = e=>{ const b=e.target.closest("[data-ord]"); if(!b) return;
+  if (b.dataset.ord==="cct") { if (draft.ord<CCT_BASE) { draft.ord = draft.lastCct ?? cctOrd({rgb:0,lay:0,wf:0,ex:1}); draft.px=Math.min(draft.px,666); } }
+  else { if (draft.ord>=CCT_BASE) draft.lastCct = draft.ord; draft.ord=+b.dataset.ord; }
+  renderSetup(); };
+document.querySelectorAll("[data-px]").forEach(b=>b.onclick=()=>{ draft.px=Math.max(1,Math.min(draft.ord>=CCT_BASE?666:1000,draft.px+ +b.dataset.px)); renderSetup(); });
 const KEYS = ["1234567890","QWERTYUIOP","ASDFGHJKL-","ZXCVBNM_"];
 let shift = true;
 function renderKb(){

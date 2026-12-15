@@ -1,6 +1,6 @@
 // Reindeer light node: one ESP32 per reindeer.
 //
-// Drives a WS2814 RGBW strip on GPIO16, and optionally the reins strip on
+// Drives a WS2814 RGBW strip (or an RGBCCT strip: two WS2811 chips per pixel) on GPIO16, and optionally the reins strip on
 // GPIO17 (both through the 74AHCT125 level shifter), and takes orders over ESP-NOW from the bridge ESP32 that is
 // plugged into the Raspberry Pi. Every board running this sketch is told
 // apart by its MAC address, so there is nothing to configure per board:
@@ -118,17 +118,53 @@ const char *ORDER_NAMES[] = {"GRBW", "RGBW", "WRGB", "RBGW", "GRB (no white)"};
 const neoPixelType ORDER_TYPES[] = {NEO_GRBW, NEO_RGBW, NEO_WRGB, NEO_RBGW, NEO_GRB};
 const uint8_t ORDER_COUNT = 5;
 
+// RGBCCT strips (e.g. 24 V WS2811 "RGB + CCT"): every pixel is two WS2811
+// chips, 6 bytes: one chip drives red, green and blue, the other warm white,
+// cool white and one unused output. The Pi sends these as color order 32 and up:
+//   ord = 32 + rgb + 6 * layout + 12 * whiteFirst + 24 * oneChip
+//   rgb        0..5  order of the color chip:  RGB GRB BRG RBG GBR BGR
+//   layout     0..1  outputs of the white chip: W C - | C W -
+//   whiteFirst 0..1  1 = the white chip comes before the color chip
+//   oneChip    0..1  1 = RGB or white: each pixel lights only one of its chips
+//                    (white if its white is brighter than its brightest color,
+//                    else the colors), so a pixel never draws for both at once
+// White temperature: a CONFIG with ord 224..255 doesn't change the color order;
+// it sets the white tone (224 = all warm .. 255 = all cool, in 32 steps). The
+// effects' white is shared between warm and cool so the total stays the same.
+// Effects still paint R, G, B, W per pixel; showStrips() turns each pixel into
+// the two chips. The boot test / identify shows warm white only on the 5th
+// pixel and cool white only on the 6th, to check the white chip's layout.
+const uint8_t CCT_BASE = 32, CCT_COUNT = 48;
+const uint8_t TEMP_BASE = 224, TEMP_STEPS = 32;
+const char *CCT_RGB_NAMES[] = {"RGB", "GRB", "BRG", "RBG", "GBR", "BGR"};
+const uint8_t CCT_RGB_IDX[6][3] = {{0, 1, 2}, {1, 0, 2}, {2, 0, 1}, {0, 2, 1}, {1, 2, 0}, {2, 1, 0}};
+const char *CCT_LAYOUT_NAMES[] = {"W C -", "C W -"};
+// which output (0..2) of the white chip carries warm, and which carries cool
+const uint8_t CCT_WARM_OUT[2] = {0, 1}, CCT_COOL_OUT[2] = {1, 0};
+// RMT needs 32 bytes of RAM per byte sent, so keep the 6-byte pixels to the
+// same 4000 bytes as 1000 RGBW pixels
+const uint16_t CCT_MAX_PIXELS = 666;
+
+struct Pos;  // defined below; the Arduino IDE puts its automatic prototypes right here
+bool orderValid(uint8_t o) { return o < ORDER_COUNT || (o >= CCT_BASE && o < CCT_BASE + CCT_COUNT); }
+
 const char *FX_NAMES[] = {"solid", "breathe", "rainbow", "chase", "twinkle", "candy cane", "map colors"};
 
 Adafruit_NeoPixel strip(DEFAULT_PIXELS, STRIP_PIN, NEO_RGBW + NEO_KHZ800);
 Adafruit_NeoPixel reins(1, REINS_PIN, NEO_RGBW + NEO_KHZ800);  // sized from the scene
+// RGBCCT: strip and reins above hold the frame as R, G, B, W per pixel and are
+// never sent; these carry the two chips per pixel out to the same pins
+Adafruit_NeoPixel stripCct(2, STRIP_PIN, NEO_RGB + NEO_KHZ800);
+Adafruit_NeoPixel reinsCct(2, REINS_PIN, NEO_RGB + NEO_KHZ800);
 bool reinsBegun = false;
 Preferences prefs;
 
 // Current settings (loaded from flash at boot, saved a moment after changes)
 LightState st = {1, 255, 120, 40, 60, 160, FX_SOLID, 128};  // warm white, on
 uint16_t pixelCount = DEFAULT_PIXELS;
-uint8_t colorOrder = 1;  // RGBW
+uint8_t colorOrder = 1;  // RGBW, or CCT_BASE and up for RGBCCT
+bool isCct() { return colorOrder >= CCT_BASE; }
+uint8_t whiteTemp = 128;  // RGBCCT white tone: 0 = all warm .. 255 = all cool
 char nodeName[16];
 uint32_t lastSeq = 0;
 bool commonAnode = false;
@@ -398,6 +434,92 @@ void sendSceneState() {
   nowSend((uint8_t *)&m, sizeof(m));
 }
 
+// ---------- sending the frame ----------
+
+// Name of a color order for the serial monitor
+String orderName(uint8_t o) {
+  if (o < ORDER_COUNT) return ORDER_NAMES[o];
+  if (o < CCT_BASE || o >= CCT_BASE + CCT_COUNT) return "?";
+  uint8_t v = o - CCT_BASE;
+  return String("RGBCCT ") + ((v / 12) % 2 ? "white chip first, " : "") + CCT_RGB_NAMES[v % 6] +
+         " + " + CCT_LAYOUT_NAMES[(v / 6) % 2] + (v / 24 ? ", RGB or white" : ", RGB + white");
+}
+
+// RGBCCT: turn the R, G, B, W frame in src into two WS2811 chips per pixel in dst.
+// testWhites (boot test / identify): 5th pixel warm white only, 6th cool only,
+// so the white chip's layout can be checked by eye.
+void toCct(Adafruit_NeoPixel &src, Adafruit_NeoPixel &dst, bool testWhites) {
+  uint16_t n = src.numPixels();
+  if (dst.numPixels() != n * 2) dst.updateLength(n * 2);
+  const uint8_t *in = src.getPixels();  // NEO_RGBW: R G B W
+  uint8_t *out = dst.getPixels();       // NEO_RGB: bytes go out as written
+  if (!in || !out) return;
+  uint8_t v = colorOrder - CCT_BASE;
+  const uint8_t *ix = CCT_RGB_IDX[v % 6];
+  uint8_t layout = (v / 6) % 2;
+  bool whiteFirst = (v / 12) % 2, oneChip = v / 24;
+  for (uint16_t i = 0; i < n; i++, in += 4) {
+    uint8_t w = in[3], warm, cool;
+    bool rgbOff = false;
+    if (oneChip) {
+      uint8_t m = max(in[0], max(in[1], in[2]));
+      if (w > m) rgbOff = true; else w = 0;
+    }
+    cool = (uint16_t)w * whiteTemp / 255;
+    warm = w - cool;
+    if (testWhites && i == 4) { warm = w; cool = 0; }
+    if (testWhites && i == 5) { warm = 0; cool = w; }
+    uint8_t *c = out + i * 6 + (whiteFirst ? 3 : 0);
+    uint8_t *wc = out + i * 6 + (whiteFirst ? 0 : 3);
+    for (uint8_t k = 0; k < 3; k++) { c[k] = rgbOff ? 0 : in[ix[k]]; wc[k] = 0; }
+    wc[CCT_WARM_OUT[layout]] = warm;
+    wc[CCT_COOL_OUT[layout]] = cool;
+  }
+}
+
+// Current cap over both strips (one power supply): scale the frame down if
+// it would draw too much. Works on the bytes that go out to the strips.
+void capCurrent(uint8_t *p, uint32_t bytes, uint8_t *q, uint32_t rbytes) {
+  uint32_t sum = 0;
+  for (uint32_t i = 0; i < bytes; i++) sum += p[i];
+  for (uint32_t i = 0; i < rbytes; i++) sum += q[i];
+  uint32_t ma = sum * MA_PER_CHANNEL / 255;
+  if (ma > MAX_MILLIAMPS) {
+    uint32_t f = MAX_MILLIAMPS * 256 / ma;
+    for (uint32_t i = 0; i < bytes; i++) p[i] = (p[i] * f) >> 8;
+    for (uint32_t i = 0; i < rbytes; i++) q[i] = (q[i] * f) >> 8;
+  }
+}
+
+bool testWhitesNow() { return millis() < identifyUntil && (millis() / 250) % 2; }
+
+void showStrip() {
+  if (isCct()) { toCct(strip, stripCct, false); stripCct.show(); }
+  else strip.show();
+}
+
+void showReins() {
+  if (isCct()) { toCct(reins, reinsCct, false); reinsCct.show(); }
+  else reins.show();
+}
+
+// One animation frame out to the reindeer strip and the reins
+void showFrame() {
+  bool withReins = scene.reinsPx && reinsBegun;
+  if (!isCct()) {  // render() already capped the current
+    strip.show();
+    if (withReins) reins.show();
+    return;
+  }
+  bool tw = testWhitesNow();
+  toCct(strip, stripCct, tw);
+  if (withReins) toCct(reins, reinsCct, false);
+  capCurrent(stripCct.getPixels(), (uint32_t)stripCct.numPixels() * 3,
+             withReins ? reinsCct.getPixels() : nullptr, withReins ? (uint32_t)reinsCct.numPixels() * 3 : 0);
+  stripCct.show();
+  if (withReins) reinsCct.show();
+}
+
 // ---------- scene chain ----------
 
 bool sceneValid(const SceneCfg &c) {
@@ -409,15 +531,16 @@ bool sceneValid(const SceneCfg &c) {
 // Size the reins strip to the scene and use the reindeer's color order
 void applyReins() {
   if (!scene.reinsPx) {
-    if (reinsBegun) { reins.clear(); reins.show(); }  // switch off what was lit
+    if (reinsBegun) { reins.clear(); showReins(); }  // switch off what was lit
     return;
   }
   if (!reinsBegun) { reins.begin(); reinsBegun = true; }
   reins.clear();
-  reins.show();
-  reins.updateType(ORDER_TYPES[colorOrder] + NEO_KHZ800);
+  showReins();
+  reins.updateType((isCct() ? NEO_RGBW : ORDER_TYPES[colorOrder]) + NEO_KHZ800);
   reins.updateLength(scene.reinsPx);
   reins.clear();
+  if (isCct()) { reinsCct.updateLength(scene.reinsPx * 2); reinsCct.clear(); }
 }
 
 void loadScene() {
@@ -613,10 +736,11 @@ void loadSettings() {
   pixelCount = prefs.getUShort("px", DEFAULT_PIXELS);
   colorOrder = prefs.getUChar("ord", 1);
   commonAnode = prefs.getBool("anode", false);
+  whiteTemp = prefs.getUChar("wt", 128);
   String n = prefs.getString("name", "");
   prefs.end();
   if (pixelCount < 1 || pixelCount > MAX_PIXELS) pixelCount = DEFAULT_PIXELS;
-  if (colorOrder >= ORDER_COUNT) colorOrder = 1;
+  if (!orderValid(colorOrder)) colorOrder = 1;
   if (st.fx >= FX_COUNT) st.fx = FX_SOLID;
   setName(n.c_str());
 }
@@ -627,6 +751,7 @@ void saveSettings() {
   prefs.putUShort("px", pixelCount);
   prefs.putUChar("ord", colorOrder);
   prefs.putBool("anode", commonAnode);
+  prefs.putUChar("wt", whiteTemp);
   prefs.putString("name", nodeName);
   prefs.end();
   Serial.println("Settings saved");
@@ -641,10 +766,15 @@ void changed() {
 
 void applyStrip() {
   strip.clear();
-  strip.show();
-  strip.updateType(ORDER_TYPES[colorOrder] + NEO_KHZ800);
+  showStrip();
+  if (isCct() && pixelCount > CCT_MAX_PIXELS) {
+    pixelCount = CCT_MAX_PIXELS;
+    Serial.printf("RGBCCT strip: pixel count limited to %u\n", CCT_MAX_PIXELS);
+  }
+  strip.updateType((isCct() ? NEO_RGBW : ORDER_TYPES[colorOrder]) + NEO_KHZ800);
   strip.updateLength(pixelCount);
   strip.clear();
+  if (isCct()) { stripCct.updateLength(pixelCount * 2); stripCct.clear(); }
   rebuildMap();
   applyReins();
 }
@@ -813,21 +943,11 @@ void render() {
     for (uint16_t i = 0; i < n; i++)
       if (mapU[i] == MAP_OFF) strip.setPixelColor(i, 0);
 
-  // Current cap over both strips (one power supply): scale the frame down if
-  // it would draw too much
+  // Current cap (RGBCCT strips are capped in showFrame(), on the 6-byte pixels)
+  if (isCct()) return;
   uint8_t bpp = (colorOrder == 4) ? 3 : 4;
-  uint8_t *p = strip.getPixels();
   uint8_t *q = rn ? reins.getPixels() : nullptr;
-  uint32_t bytes = (uint32_t)n * bpp, rbytes = q ? (uint32_t)rn * bpp : 0;
-  uint32_t sum = 0;
-  for (uint32_t i = 0; i < bytes; i++) sum += p[i];
-  for (uint32_t i = 0; i < rbytes; i++) sum += q[i];
-  uint32_t ma = sum * MA_PER_CHANNEL / 255;
-  if (ma > MAX_MILLIAMPS) {
-    uint32_t f = MAX_MILLIAMPS * 256 / ma;
-    for (uint32_t i = 0; i < bytes; i++) p[i] = (p[i] * f) >> 8;
-    for (uint32_t i = 0; i < rbytes; i++) q[i] = (q[i] * f) >> 8;
-  }
+  capCurrent(strip.getPixels(), (uint32_t)n * bpp, q, q ? (uint32_t)rn * bpp : 0);
 }
 
 // Mirror pixel 0 onto the plain RGB test LED. White is mixed into R, G and B.
@@ -869,7 +989,7 @@ void setOn(bool on, const char *why) {
 void printStatus() {
   Serial.printf("%s  %s  %s  rgbw %d,%d,%d,%d  bri %d  fx %s  spd %d  px %d  order %s\n",
                 nodeName, macStr(myMac).c_str(), st.on ? "ON" : "OFF", st.r, st.g, st.b, st.w,
-                st.bri, FX_NAMES[st.fx], st.spd, pixelCount, ORDER_NAMES[colorOrder]);
+                st.bri, FX_NAMES[st.fx], st.spd, pixelCount, orderName(colorOrder).c_str());
   if (ANALOG_RGB_TEST)
     Serial.printf("RGB test LED on GPIO %d/%d/%d, common %s\n", RGB_R_PIN, RGB_G_PIN, RGB_B_PIN,
                   commonAnode ? "anode" : "cathode");
@@ -1063,12 +1183,17 @@ void loop() {
     m = inCfg; pendCfg = false;
     portEXIT_CRITICAL(&mux);
     bool restrip = false;
+    if ((m.mask & C_ORD) && m.ord >= TEMP_BASE) {  // white temperature, not a color order
+      whiteTemp = (uint16_t)(m.ord - TEMP_BASE) * 255 / (TEMP_STEPS - 1);
+      m.mask &= ~C_ORD;
+      Serial.printf("White temperature %u/255 (cool share)\n", whiteTemp);
+    }
     if ((m.mask & C_PX) && m.px >= 1 && m.px <= MAX_PIXELS) { pixelCount = m.px; restrip = true; }
-    if ((m.mask & C_ORD) && m.ord < ORDER_COUNT) { colorOrder = m.ord; restrip = true; }
+    if ((m.mask & C_ORD) && orderValid(m.ord)) { colorOrder = m.ord; restrip = true; }
     if (m.mask & C_NAME) { char n[17] = {0}; memcpy(n, m.name, 16); setName(n); }
     if (restrip) applyStrip();
     lastSeq = m.seq;
-    Serial.printf("Config: \"%s\", %d pixels, %s\n", nodeName, pixelCount, ORDER_NAMES[colorOrder]);
+    Serial.printf("Config: \"%s\", %d pixels, %s\n", nodeName, pixelCount, orderName(colorOrder).c_str());
     changed();
   }
   if (pendTest) {
@@ -1137,8 +1262,7 @@ void loop() {
     render();
     if (ANALOG_RGB_TEST) showTestLed();
     CRUMB(DIAG_SHOW);
-    strip.show();
-    if (scene.reinsPx) reins.show();
+    showFrame();
     // Link LED: solid when the Pi bridge is heard, slow blink when not
     digitalWrite(LINK_LED_PIN, linked() ? HIGH : ((millis() / 500) % 2));
   }
