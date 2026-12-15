@@ -121,24 +121,26 @@ const uint8_t ORDER_COUNT = 5;
 // RGBCCT strips (e.g. 24 V WS2811 "RGB + CCT"): every pixel is two WS2811
 // chips, 6 bytes: one chip drives red, green and blue, the other warm white,
 // cool white and one unused output. The Pi sends these as color order 32 and up:
-//   ord = 32 + rgb + 6 * layout + 12 * white + 48 * whiteFirst + 96 * oneChip
+//   ord = 32 + rgb + 6 * layout + 12 * whiteFirst + 24 * oneChip
 //   rgb        0..5  order of the color chip:  RGB GRB BRG RBG GBR BGR
 //   layout     0..1  outputs of the white chip: W C - | C W -
-//   white      0..3  what the effects' white lights: warm, cool, both, neutral (both at half)
 //   whiteFirst 0..1  1 = the white chip comes before the color chip
 //   oneChip    0..1  1 = RGB or white: each pixel lights only one of its chips
 //                    (white if its white is brighter than its brightest color,
 //                    else the colors), so a pixel never draws for both at once
+// White temperature: a CONFIG with ord 224..255 doesn't change the color order;
+// it sets the white tone (224 = all warm .. 255 = all cool, in 32 steps). The
+// effects' white is shared between warm and cool so the total stays the same.
 // Effects still paint R, G, B, W per pixel; showStrips() turns each pixel into
 // the two chips. The boot test / identify shows warm white only on the 5th
 // pixel and cool white only on the 6th, to check the white chip's layout.
-const uint8_t CCT_BASE = 32, CCT_COUNT = 192;
+const uint8_t CCT_BASE = 32, CCT_COUNT = 48;
+const uint8_t TEMP_BASE = 224, TEMP_STEPS = 32;
 const char *CCT_RGB_NAMES[] = {"RGB", "GRB", "BRG", "RBG", "GBR", "BGR"};
 const uint8_t CCT_RGB_IDX[6][3] = {{0, 1, 2}, {1, 0, 2}, {2, 0, 1}, {0, 2, 1}, {1, 2, 0}, {2, 1, 0}};
 const char *CCT_LAYOUT_NAMES[] = {"W C -", "C W -"};
 // which output (0..2) of the white chip carries warm, and which carries cool
 const uint8_t CCT_WARM_OUT[2] = {0, 1}, CCT_COOL_OUT[2] = {1, 0};
-const char *CCT_WHITE_NAMES[] = {"warm", "cool", "both", "neutral"};
 // RMT needs 32 bytes of RAM per byte sent, so keep the 6-byte pixels to the
 // same 4000 bytes as 1000 RGBW pixels
 const uint16_t CCT_MAX_PIXELS = 666;
@@ -162,6 +164,7 @@ LightState st = {1, 255, 120, 40, 60, 160, FX_SOLID, 128};  // warm white, on
 uint16_t pixelCount = DEFAULT_PIXELS;
 uint8_t colorOrder = 1;  // RGBW, or CCT_BASE and up for RGBCCT
 bool isCct() { return colorOrder >= CCT_BASE; }
+uint8_t whiteTemp = 128;  // RGBCCT white tone: 0 = all warm .. 255 = all cool
 char nodeName[16];
 uint32_t lastSeq = 0;
 bool commonAnode = false;
@@ -438,9 +441,8 @@ String orderName(uint8_t o) {
   if (o < ORDER_COUNT) return ORDER_NAMES[o];
   if (o < CCT_BASE || o >= CCT_BASE + CCT_COUNT) return "?";
   uint8_t v = o - CCT_BASE;
-  return String("RGBCCT ") + ((v / 48) % 2 ? "white chip first, " : "") + CCT_RGB_NAMES[v % 6] +
-         " + " + CCT_LAYOUT_NAMES[(v / 6) % 2] + ", white = " + CCT_WHITE_NAMES[(v / 12) % 4] +
-         (v / 96 ? ", RGB or white" : ", RGB + white");
+  return String("RGBCCT ") + ((v / 12) % 2 ? "white chip first, " : "") + CCT_RGB_NAMES[v % 6] +
+         " + " + CCT_LAYOUT_NAMES[(v / 6) % 2] + (v / 24 ? ", RGB or white" : ", RGB + white");
 }
 
 // RGBCCT: turn the R, G, B, W frame in src into two WS2811 chips per pixel in dst.
@@ -454,8 +456,8 @@ void toCct(Adafruit_NeoPixel &src, Adafruit_NeoPixel &dst, bool testWhites) {
   if (!in || !out) return;
   uint8_t v = colorOrder - CCT_BASE;
   const uint8_t *ix = CCT_RGB_IDX[v % 6];
-  uint8_t layout = (v / 6) % 2, white = (v / 12) % 4;
-  bool whiteFirst = (v / 48) % 2, oneChip = v / 96;
+  uint8_t layout = (v / 6) % 2;
+  bool whiteFirst = (v / 12) % 2, oneChip = v / 24;
   for (uint16_t i = 0; i < n; i++, in += 4) {
     uint8_t w = in[3], warm, cool;
     bool rgbOff = false;
@@ -463,12 +465,8 @@ void toCct(Adafruit_NeoPixel &src, Adafruit_NeoPixel &dst, bool testWhites) {
       uint8_t m = max(in[0], max(in[1], in[2]));
       if (w > m) rgbOff = true; else w = 0;
     }
-    switch (white) {
-      case 0: warm = w; cool = 0; break;
-      case 1: warm = 0; cool = w; break;
-      case 2: warm = w; cool = w; break;
-      default: warm = w / 2; cool = (w + 1) / 2; break;
-    }
+    cool = (uint16_t)w * whiteTemp / 255;
+    warm = w - cool;
     if (testWhites && i == 4) { warm = w; cool = 0; }
     if (testWhites && i == 5) { warm = 0; cool = w; }
     uint8_t *c = out + i * 6 + (whiteFirst ? 3 : 0);
@@ -738,6 +736,7 @@ void loadSettings() {
   pixelCount = prefs.getUShort("px", DEFAULT_PIXELS);
   colorOrder = prefs.getUChar("ord", 1);
   commonAnode = prefs.getBool("anode", false);
+  whiteTemp = prefs.getUChar("wt", 128);
   String n = prefs.getString("name", "");
   prefs.end();
   if (pixelCount < 1 || pixelCount > MAX_PIXELS) pixelCount = DEFAULT_PIXELS;
@@ -752,6 +751,7 @@ void saveSettings() {
   prefs.putUShort("px", pixelCount);
   prefs.putUChar("ord", colorOrder);
   prefs.putBool("anode", commonAnode);
+  prefs.putUChar("wt", whiteTemp);
   prefs.putString("name", nodeName);
   prefs.end();
   Serial.println("Settings saved");
@@ -1183,6 +1183,11 @@ void loop() {
     m = inCfg; pendCfg = false;
     portEXIT_CRITICAL(&mux);
     bool restrip = false;
+    if ((m.mask & C_ORD) && m.ord >= TEMP_BASE) {  // white temperature, not a color order
+      whiteTemp = (uint16_t)(m.ord - TEMP_BASE) * 255 / (TEMP_STEPS - 1);
+      m.mask &= ~C_ORD;
+      Serial.printf("White temperature %u/255 (cool share)\n", whiteTemp);
+    }
     if ((m.mask & C_PX) && m.px >= 1 && m.px <= MAX_PIXELS) { pixelCount = m.px; restrip = true; }
     if ((m.mask & C_ORD) && orderValid(m.ord)) { colorOrder = m.ord; restrip = true; }
     if (m.mask & C_NAME) { char n[17] = {0}; memcpy(n, m.name, 16); setName(n); }
