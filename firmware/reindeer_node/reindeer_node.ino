@@ -121,20 +121,23 @@ const uint8_t ORDER_COUNT = 5;
 // RGBCCT strips (e.g. 24 V WS2811 "RGB + CCT"): every pixel is two WS2811
 // chips, 6 bytes: one chip drives red, green and blue, the other warm white,
 // cool white and one unused output. The Pi sends these as color order 32 and up:
-//   ord = 32 + rgb + 6 * layout + 24 * white + 96 * whiteFirst
+//   ord = 32 + rgb + 6 * layout + 12 * white + 48 * whiteFirst + 96 * oneChip
 //   rgb        0..5  order of the color chip:  RGB GRB BRG RBG GBR BGR
-//   layout     0..3  outputs of the white chip: W C - | C W - | - W C | - C W
+//   layout     0..1  outputs of the white chip: W C - | C W -
 //   white      0..3  what the effects' white lights: warm, cool, both, neutral (both at half)
 //   whiteFirst 0..1  1 = the white chip comes before the color chip
+//   oneChip    0..1  1 = RGB or white: each pixel lights only one of its chips
+//                    (white if its white is brighter than its brightest color,
+//                    else the colors), so a pixel never draws for both at once
 // Effects still paint R, G, B, W per pixel; showStrips() turns each pixel into
 // the two chips. The boot test / identify shows warm white only on the 5th
 // pixel and cool white only on the 6th, to check the white chip's layout.
 const uint8_t CCT_BASE = 32, CCT_COUNT = 192;
 const char *CCT_RGB_NAMES[] = {"RGB", "GRB", "BRG", "RBG", "GBR", "BGR"};
 const uint8_t CCT_RGB_IDX[6][3] = {{0, 1, 2}, {1, 0, 2}, {2, 0, 1}, {0, 2, 1}, {1, 2, 0}, {2, 1, 0}};
-const char *CCT_LAYOUT_NAMES[] = {"W C -", "C W -", "- W C", "- C W"};
+const char *CCT_LAYOUT_NAMES[] = {"W C -", "C W -"};
 // which output (0..2) of the white chip carries warm, and which carries cool
-const uint8_t CCT_WARM_OUT[4] = {0, 1, 1, 2}, CCT_COOL_OUT[4] = {1, 0, 2, 1};
+const uint8_t CCT_WARM_OUT[2] = {0, 1}, CCT_COOL_OUT[2] = {1, 0};
 const char *CCT_WHITE_NAMES[] = {"warm", "cool", "both", "neutral"};
 // RMT needs 32 bytes of RAM per byte sent, so keep the 6-byte pixels to the
 // same 4000 bytes as 1000 RGBW pixels
@@ -434,8 +437,9 @@ String orderName(uint8_t o) {
   if (o < ORDER_COUNT) return ORDER_NAMES[o];
   if (o < CCT_BASE || o >= CCT_BASE + CCT_COUNT) return "?";
   uint8_t v = o - CCT_BASE;
-  return String("RGBCCT ") + (v / 96 ? "white chip first, " : "") + CCT_RGB_NAMES[v % 6] +
-         " + " + CCT_LAYOUT_NAMES[(v / 6) % 4] + ", white = " + CCT_WHITE_NAMES[(v / 24) % 4];
+  return String("RGBCCT ") + ((v / 48) % 2 ? "white chip first, " : "") + CCT_RGB_NAMES[v % 6] +
+         " + " + CCT_LAYOUT_NAMES[(v / 6) % 2] + ", white = " + CCT_WHITE_NAMES[(v / 12) % 4] +
+         (v / 96 ? ", RGB or white" : ", RGB + white");
 }
 
 // RGBCCT: turn the R, G, B, W frame in src into two WS2811 chips per pixel in dst.
@@ -449,10 +453,15 @@ void toCct(Adafruit_NeoPixel &src, Adafruit_NeoPixel &dst, bool testWhites) {
   if (!in || !out) return;
   uint8_t v = colorOrder - CCT_BASE;
   const uint8_t *ix = CCT_RGB_IDX[v % 6];
-  uint8_t layout = (v / 6) % 4, white = (v / 24) % 4;
-  bool whiteFirst = v / 96;
+  uint8_t layout = (v / 6) % 2, white = (v / 12) % 4;
+  bool whiteFirst = (v / 48) % 2, oneChip = v / 96;
   for (uint16_t i = 0; i < n; i++, in += 4) {
     uint8_t w = in[3], warm, cool;
+    bool rgbOff = false;
+    if (oneChip) {
+      uint8_t m = max(in[0], max(in[1], in[2]));
+      if (w > m) rgbOff = true; else w = 0;
+    }
     switch (white) {
       case 0: warm = w; cool = 0; break;
       case 1: warm = 0; cool = w; break;
@@ -463,7 +472,7 @@ void toCct(Adafruit_NeoPixel &src, Adafruit_NeoPixel &dst, bool testWhites) {
     if (testWhites && i == 5) { warm = 0; cool = w; }
     uint8_t *c = out + i * 6 + (whiteFirst ? 3 : 0);
     uint8_t *wc = out + i * 6 + (whiteFirst ? 0 : 3);
-    for (uint8_t k = 0; k < 3; k++) { c[k] = in[ix[k]]; wc[k] = 0; }
+    for (uint8_t k = 0; k < 3; k++) { c[k] = rgbOff ? 0 : in[ix[k]]; wc[k] = 0; }
     wc[CCT_WARM_OUT[layout]] = warm;
     wc[CCT_COOL_OUT[layout]] = cool;
   }
