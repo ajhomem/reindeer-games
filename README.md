@@ -9,7 +9,7 @@ Status: working proof of concept (3 boards + Pi). Done work, work in progress an
 | `firmware/reindeer_node` | ESP32 sketch, one per reindeer |
 | `firmware/reindeer_bridge` | ESP32 sketch plugged into the Pi by USB |
 | `pi/` | Python controller + touch dashboard (`python3 controller.py --demo` runs it with fake reindeer) |
-| `docs/` | Screenshots and the 24 V hardware build plan (`reindeer-24v-rgbw-plan.html`) |
+| `docs/` | [Build plan](docs/build-plan.md), [cost sheet](docs/cost-sheet.md), wiring drawings (`outdoor-wiring.html`, open it in a browser) and screenshots |
 
 ![Home screen](docs/screenshots/home.png)
 
