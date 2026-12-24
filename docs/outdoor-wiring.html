@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reindeer Outdoor Wiring</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a wiring drawing set for one person's outdoor build, to read at the bench
+   IDEA an electrician's drawing set: numbered sheets, each one ruled drawing with its schedule
+   PICTURE the node control-board schematic with every pin number, then power, chip, bridge, box
+   COLOUR stone ground, black ink and ground, brick for +24 V, amber for +5 V, green for data
+   TYPE Schibsted Grotesk 700 + Schibsted Grotesk, same as the 24 V power plan
+   LAYOUT title and sheet index on top, one full-width drawing per sheet, tables under each */
+:root{color-scheme:light dark;--bg:light-dark(#e7e4df,#171513);--panel:light-dark(#ffffff,#211e1b);--ink:light-dark(#141210,#ece8e2);--mute:light-dark(#5b554f,#a8a099);--rule:light-dark(#cfcac3,#3a3530);--brick:light-dark(#c8371e,#f0674c);--amber:light-dark(#b86e00,#f2a93b);--data:light-dark(#2c7a4b,#5cc48a);--tint:light-dark(#f4f1ec,#1d1a17)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip;margin:0}
+.band{padding-block:clamp(24px,3.5vw,52px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1180px;margin:0 auto}
+h1{font-size:clamp(32px,4.6vw,50px);line-height:1.05;letter-spacing:-.02em;margin:0 0 14px;font-weight:700;max-width:19em;text-wrap:balance}
+h2{font-size:24px;line-height:1.15;letter-spacing:-.01em;margin:0 0 12px}
+h3{font-size:17px;margin:18px 0 6px}
+p{margin:0 0 12px;max-width:72ch}
+.lede{font-size:18px;max-width:64ch}
+.idx{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 0;padding:0;list-style:none}
+.idx a{display:inline-block;padding:10px 14px;background:var(--panel);border:1px solid var(--rule);color:var(--ink);text-decoration:none;font-weight:500}
+.idx a:hover,.idx a:focus-visible{border-color:var(--ink)}
+.diagram{background:var(--panel);border:1px solid var(--rule);margin-top:18px;padding:12px}
+.scroll{overflow-x:auto}
+.diagram svg{display:block;width:100%;min-width:860px;height:auto}
+.diagram.sm svg{min-width:620px}
+svg text{font:15px "Schibsted Grotesk",sans-serif;fill:var(--ink)}
+svg .s{font-size:13px}svg .b{font-weight:700}svg .m{fill:var(--mute)}svg .r{fill:var(--brick)}svg .g{fill:var(--data)}svg .a{fill:var(--amber)}
+svg .w{fill:none;stroke-width:2.5;stroke-linejoin:round}
+.p24{stroke:var(--brick)}.p5{stroke:var(--amber)}.gn{stroke:var(--ink)}.dt{stroke:var(--data)}.ol{stroke:var(--ink);fill:var(--panel);stroke-width:2}.mu{stroke:var(--mute)}
+.cap{color:var(--mute);font-size:14px;margin:8px 4px 0}
+.key{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;color:var(--mute);margin:10px 4px 0}
+.key i{display:inline-block;width:22px;height:4px;vertical-align:middle;margin-right:6px}
+section{border-top:1px solid var(--rule)}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(20px,4vw,56px);margin-top:18px}
+ul,ol{padding-left:20px;margin:0 0 12px}li{margin-bottom:6px}
+table{border-collapse:collapse;width:100%;background:var(--panel);font-size:15px;margin-top:14px}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font-weight:700;border-bottom:2px solid var(--ink)}
+td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.nw{white-space:nowrap}
+a{color:var(--brick)}
+.note{background:var(--tint);border-left:3px solid var(--brick);padding:12px 16px;margin:14px 0;max-width:72ch}
+.tag{font-size:13px;color:var(--mute)}
+@media(max-width:760px){.cols{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7.5em}.stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;color:var(--mute)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head><body>
+
+<header class="band"><div class="wrap">
+<h1>Outdoor wiring drawings: one reindeer node, its power, and the bridge</h1>
+<p class="lede">Every reindeer (and the sleigh) gets the same box: a Mean Well LRS-350-24, a fuse block, and a small control board with the ESP32, a 74AHCT125 buffer and a 24 to 5 V buck. Drawn for the ESP32-32U board with an external antenna. Pins match the node firmware: deer data on GPIO16, reins on GPIO17, state LED on GPIO18, On and Off buttons on GPIO19 and GPIO21. The bridge ESP32 only needs a USB cable to the Pi.</p>
+<ul class="idx">
+<li><a href="#sheet-1">1 System</a></li><li><a href="#sheet-2">2 Control board</a></li><li><a href="#sheet-3">3 74AHCT125 pins</a></li><li><a href="#sheet-4">4 Power and feeds</a></li><li><a href="#sheet-5">5 Enclosure</a></li><li><a href="#wires">Wire list</a></li><li><a href="#parts">Parts per node</a></li><li><a href="#test">First power-up</a></li>
+</ul>
+<p class="tag" style="margin-top:14px">Goes with the <a href="build-plan.md">build plan</a> (strip choice, power budget) and the <a href="cost-sheet.md">cost sheet</a>. Drawn 6 Dec 2026 from node firmware 2026-12-05. Revised 24 Dec 2026.</p>
+</div></header>
+
+<section class="band" id="sheet-1"><div class="wrap">
+<h2>Sheet 1. System: Pi and bridge indoors, one node per yard</h2>
+<p>The Pi runs the dashboard. The bridge ESP32 plugs into one of the Pi's USB ports, which powers it and carries its serial link (115200 baud). Nothing else is wired to the bridge. Nodes talk over ESP-NOW Long Range and relay each other's messages, so each node only needs to hear one neighbour.</p>
+<div class="diagram"><div class="scroll">
+<svg viewBox="0 0 1180 300" role="img" aria-label="System overview: Pi and bridge indoors, five nodes linked by radio">
+<rect x="20" y="30" width="360" height="240" rx="6" class="ol" style="stroke:var(--mute);stroke-dasharray:6 5"/>
+<text x="36" y="56" class="m">Inside the house</text>
+<rect x="50" y="100" width="150" height="110" rx="6" class="ol"/>
+<text x="62" y="128" class="b">Raspberry Pi 4</text><text x="62" y="150" class="s m">dashboard</text>
+<text x="62" y="240" class="s m">Official 5.1 V 3 A USB-C supply</text>
+<path d="M125 210 V226" class="w p5"/>
+<rect x="250" y="110" width="110" height="90" rx="6" class="ol"/>
+<text x="262" y="138" class="b">Bridge</text><text x="262" y="158" class="s">ESP32-S3</text>
+<path d="M200 155 H250" class="w gn"/><text x="204" y="146" class="s">USB</text>
+<g class="w mu" style="stroke-dasharray:4 6">
+<path d="M360 155 H430"/><path d="M550 155 H580"/><path d="M700 155 H730"/><path d="M850 155 H880"/><path d="M1000 155 H1030"/>
+</g>
+<text x="386" y="140" class="s m">radio</text>
+<g>
+<rect x="430" y="105" width="120" height="100" rx="6" class="ol"/><text x="442" y="132" class="b">Node 1</text><text x="442" y="154" class="s">Deer 1</text><text x="442" y="174" class="s">+ reins</text>
+<rect x="580" y="105" width="120" height="100" rx="6" class="ol"/><text x="592" y="132" class="b">Node 2</text><text x="592" y="154" class="s">Deer 2</text><text x="592" y="174" class="s">+ reins</text>
+<rect x="730" y="105" width="120" height="100" rx="6" class="ol"/><text x="742" y="132" class="b">Node 3</text><text x="742" y="154" class="s">Deer 3</text><text x="742" y="174" class="s">+ reins</text>
+<rect x="880" y="105" width="120" height="100" rx="6" class="ol"/><text x="892" y="132" class="b">Node 4</text><text x="892" y="154" class="s">Deer 4</text><text x="892" y="174" class="s">+ reins</text>
+<rect x="1030" y="105" width="120" height="100" rx="6" class="ol"/><text x="1042" y="132" class="b">Node 5</text><text x="1042" y="154" class="s">Sleigh</text><text x="1042" y="174" class="s">+ reins</text>
+</g>
+<text x="430" y="240" class="s m">Each node: own LRS-350-24, fuse block and control board (sheets 2 to 5), on a GFCI outlet</text>
+<text x="430" y="70" class="s m">ESP-NOW Long Range, messages relayed node to node</text>
+</svg></div>
+<div class="key"><span><i style="background:var(--amber)"></i>5 V</span><span><i style="background:var(--ink)"></i>USB / ground</span><span><i style="background:var(--mute)"></i>radio link</span></div>
+<p class="cap">The chain drawn here is the scene order. The radio mesh doesn't care about order: any node in range of another relays for it.</p>
+</div>
+<div class="cols">
+<div><h3>Bridge wiring</h3>
+<ul><li>One USB data cable from a Pi USB port to the bridge ESP32. That's the whole circuit.</li>
+<li>Keep the bridge where it can hear the nearest node: a window facing the yard is best. A 2 to 5 m USB extension (active for longer runs) lets you move it to a window without moving the Pi.</li>
+<li>The bridge is an ESP32-S3 board. It needs its own firmware build, updated by USB. Never run two bridges at once.</li>
+<li>Indoors, so no enclosure or level shifter is needed.</li></ul></div>
+<div><h3>Radio range</h3>
+<ul><li>Long Range mode is on in all firmware. LR boards can't hear non-LR boards, so every board needs current firmware.</li>
+<li>If a yard is out of reach, use an ESP32-WROOM-32U board there with an external antenna mounted outside its box (sheet 5). Same pins, same firmware.</li></ul></div>
+</div>
+</div></section>
+
+<section class="band" id="sheet-2"><div class="wrap">
+<h2>Sheet 2. Node control board: ESP32-32U, 74AHCT125, buck</h2>
+<p>This is the small board inside each node's box. The buffer lifts the ESP32's 3.3 V data to a clean 5 V for both strips. Each data line gets its 330 Ω resistor at the strip end of the data cable, right at the strip's DIN.</p>
+<div class="diagram"><div class="scroll">
+<svg viewBox="0 0 1180 670" role="img" aria-label="Schematic of the node control board with pin numbers">
+<defs>
+<g id="gnd"><path d="M0 0 V10 M-12 10 H12 M-7 15 H7 M-3 20 H3" fill="none" stroke="var(--ink)" stroke-width="2.5"/></g>
+<g id="pin"><circle r="4" fill="var(--panel)" stroke="var(--ink)" stroke-width="2"/></g>
+</defs>
+<!-- ESP32 board: 38-pin ESP32-DevKitC-32U -->
+<rect x="380" y="60" width="180" height="560" rx="8" class="ol"/>
+<rect x="396" y="66" width="110" height="26" rx="3" fill="var(--tint)" stroke="var(--mute)"/><text x="451" y="84" text-anchor="middle" class="s m">WROOM-32U</text>
+<circle cx="530" cy="80" r="5" class="ol"/><path d="M530 75 C530 50 600 60 600 40 V12 M590 12 H610" class="w gn" style="stroke-width:2"/><text x="612" y="30" class="s">external antenna on U.FL</text><text x="612" y="48" class="s m">(fit before power-up)</text>
+<rect x="440" y="620" width="60" height="16" fill="var(--tint)" stroke="var(--mute)"/><text x="470" y="652" text-anchor="middle" class="s m">USB end</text>
+<text x="470" y="360" text-anchor="middle" class="b" transform="rotate(-90 470 360)">ESP32-DevKitC-32U, 38-pin</text>
+<text x="392" y="115" class="s">3V3</text>
+<text x="392" y="141" class="s">EN</text>
+<text x="392" y="167" class="s">VP 36</text>
+<text x="392" y="193" class="s">VN 39</text>
+<text x="392" y="219" class="s">34</text>
+<text x="392" y="245" class="s">35</text>
+<text x="392" y="271" class="s">32</text>
+<text x="392" y="297" class="s">33</text>
+<text x="392" y="323" class="s m">25</text>
+<text x="392" y="349" class="s m">26</text>
+<text x="392" y="375" class="s m">27</text>
+<text x="392" y="401" class="s">14</text>
+<text x="392" y="427" class="s">12</text>
+<text x="392" y="453" class="s b">GND</text>
+<text x="392" y="479" class="s">13</text>
+<text x="392" y="505" class="s m">SD2</text>
+<text x="392" y="531" class="s m">SD3</text>
+<text x="392" y="557" class="s m">CMD</text>
+<text x="392" y="583" class="s b a">5V</text>
+<text x="548" y="115" text-anchor="end" class="s b">GND</text>
+<text x="548" y="141" text-anchor="end" class="s">23</text>
+<text x="548" y="167" text-anchor="end" class="s">22</text>
+<text x="548" y="193" text-anchor="end" class="s">TX 1</text>
+<text x="548" y="219" text-anchor="end" class="s">RX 3</text>
+<text x="548" y="245" text-anchor="end" class="s b">21</text>
+<text x="548" y="271" text-anchor="end" class="s b">GND</text>
+<text x="548" y="297" text-anchor="end" class="s b">19</text>
+<text x="548" y="323" text-anchor="end" class="s b">18</text>
+<text x="548" y="349" text-anchor="end" class="s">5</text>
+<text x="548" y="375" text-anchor="end" class="s b g">17</text>
+<text x="548" y="401" text-anchor="end" class="s b g">16</text>
+<text x="548" y="427" text-anchor="end" class="s">4</text>
+<text x="548" y="453" text-anchor="end" class="s m">0 BOOT</text>
+<text x="548" y="479" text-anchor="end" class="s m">2 LED</text>
+<text x="548" y="505" text-anchor="end" class="s">15</text>
+<text x="548" y="531" text-anchor="end" class="s m">SD1</text>
+<text x="548" y="557" text-anchor="end" class="s m">SD0</text>
+<text x="548" y="583" text-anchor="end" class="s m">CLK</text>
+<g><use href="#pin" x="380" y="448"/><use href="#pin" x="380" y="578"/><use href="#pin" x="560" y="240"/><use href="#pin" x="560" y="292"/><use href="#pin" x="560" y="318"/><use href="#pin" x="560" y="370"/><use href="#pin" x="560" y="396"/></g>
+<!-- Buck -->
+<rect x="90" y="440" width="160" height="170" rx="6" class="ol"/>
+<text x="170" y="466" text-anchor="middle" class="b">AKEYSRC buck</text><text x="170" y="486" text-anchor="middle" class="s m">5-30 V in</text><text x="170" y="504" text-anchor="middle" class="s a">5 V out, 3 A max</text>
+<text x="242" y="535" text-anchor="end" class="s">OUT−</text><text x="242" y="583" text-anchor="end" class="s">OUT+</text>
+<path d="M20 585 H90" class="w p24"/><text x="20" y="604" class="s r">+24 V</text><text x="98" y="590" class="s">IN+</text>
+<path d="M250 530 H340 V448 H380" class="w gn"/><text x="290" y="522" class="s">GND</text>
+<path d="M250 578 H380" class="w p5"/><path d="M300 578 V590 M290 590 H310 M290 597 H310 M300 597 V606" class="w gn"/><use href="#gnd" x="300" y="606"/><text x="316" y="600" class="s">100 µF</text><text x="290" y="570" class="s a">+5 V</text>
+<path d="M90 550 H60" class="w gn"/><text x="98" y="554" class="s">IN−</text><use href="#gnd" x="60" y="550"/>
+<text x="20" y="650" class="s m">From fuse F6 (2 A) and the ground bus, sheet 4</text>
+<!-- Off button GPIO21 -->
+<path d="M560 240 H585 V95 H690" class="w gn"/>
+<circle cx="694" cy="95" r="4" class="ol"/><circle cx="736" cy="95" r="4" class="ol"/><path d="M686 82 H744 M715 82 V72" class="w gn"/>
+<path d="M740 95 H800" class="w gn"/><use href="#gnd" x="800" y="95"/>
+<text x="830" y="100">Off button: GPIO21 to GND</text>
+<!-- On button GPIO19 -->
+<path d="M560 292 H605 V140 H690" class="w gn"/>
+<circle cx="694" cy="140" r="4" class="ol"/><circle cx="736" cy="140" r="4" class="ol"/><path d="M686 127 H744 M715 127 V117" class="w gn"/>
+<path d="M740 140 H800" class="w gn"/><use href="#gnd" x="800" y="140"/>
+<text x="830" y="145">On button: GPIO19 to GND</text>
+<!-- LED GPIO18 -->
+<path d="M560 318 H625 V180 H655" class="w gn"/>
+<rect x="655" y="172" width="44" height="16" class="ol"/><text x="677" y="166" text-anchor="middle" class="s">330 Ω</text>
+<path d="M699 180 H730" class="w gn"/><path d="M730 170 V190 L750 180 Z M750 170 V190" fill="var(--ink)" stroke="var(--ink)" stroke-width="2"/>
+<path d="M750 180 H800" class="w gn"/><use href="#gnd" x="800" y="180"/>
+<text x="830" y="185">State LED: GPIO18, lit when on</text>
+<!-- 74AHCT125 physical DIP-14, top view -->
+<rect x="760" y="255" width="140" height="255" rx="6" class="ol"/>
+<path d="M812 255 A18 18 0 0 0 848 255" fill="none" stroke="var(--ink)" stroke-width="2"/>
+<circle cx="776" cy="263" r="3.5" fill="var(--ink)"/>
+<text x="830" y="390" text-anchor="middle" class="b" transform="rotate(-90 830 390)">74AHCT125</text>
+<text x="830" y="248" text-anchor="middle" class="s m">notch</text>
+<path d="M740 280 H760 M740 314 H760 M740 348 H760 M740 382 H760 M740 416 H760 M740 450 H760 M740 484 H760 M900 280 H920 M900 314 H920 M900 348 H920 M900 382 H920 M900 416 H920 M900 450 H920 M900 484 H920" class="w gn"/>
+<g class="s">
+<text x="770" y="285"><tspan class="b">1</tspan> 1OE</text><text x="770" y="319"><tspan class="b">2</tspan> 1A</text><text x="770" y="353"><tspan class="b">3</tspan> 1Y</text><text x="770" y="387"><tspan class="b">4</tspan> 2OE</text><text x="770" y="421"><tspan class="b">5</tspan> 2A</text><text x="770" y="455"><tspan class="b">6</tspan> 2Y</text><text x="770" y="489"><tspan class="b">7</tspan> GND</text>
+<text x="890" y="285" text-anchor="end">VCC <tspan class="b">14</tspan></text><text x="890" y="319" text-anchor="end">4OE <tspan class="b">13</tspan></text><text x="890" y="353" text-anchor="end">4A <tspan class="b">12</tspan></text><text x="890" y="387" text-anchor="end">4Y <tspan class="b">11</tspan></text><text x="890" y="421" text-anchor="end">3OE <tspan class="b">10</tspan></text><text x="890" y="455" text-anchor="end">3A <tspan class="b">9</tspan></text><text x="890" y="489" text-anchor="end">3Y <tspan class="b">8</tspan></text>
+</g>
+<!-- left side grounds: pins 1, 4, 7 -->
+<path d="M740 280 H725 M740 382 H725 M740 484 H725" class="w gn"/><use href="#gnd" x="725" y="280"/><use href="#gnd" x="725" y="382"/><use href="#gnd" x="725" y="484"/>
+<!-- right side: VCC, grounds 13 12 10 9, nc 11 8 -->
+<path d="M920 280 H975" class="w p5"/><text x="926" y="272" class="s a">+5 V</text><path d="M975 280 V292 M965 292 H985 M965 299 H985 M975 299 V308" class="w gn"/><use href="#gnd" x="975" y="308"/><text x="982" y="272" class="s">100 nF</text>
+<path d="M920 314 H940 M920 348 H940 M920 416 H940 M920 450 H940" class="w gn"/><use href="#gnd" x="940" y="314"/><use href="#gnd" x="940" y="348"/><use href="#gnd" x="940" y="416"/><use href="#gnd" x="940" y="450"/>
+<text x="928" y="387" class="s m">nc</text><text x="928" y="489" class="s m">nc</text>
+<!-- data in (GPIO16 hops over GPIO17) -->
+<path d="M560 370 H615 V416 H740" class="w dt"/>
+<path d="M560 396 H609 a6 6 0 0 1 12 0 H640 V314 H740" class="w dt"/>
+<text x="572" y="362" class="s g">reins</text><text x="572" y="388" class="s g">deer</text>
+<!-- 1Y out over the top to deer (hops over 1A line) -->
+<path d="M740 348 H700 V320 a6 6 0 0 0 0 -12 V225 H800" class="w dt"/><path d="M800 225 H990" class="w dt" style="stroke-dasharray:7 5"/><path d="M990 225 H1030 V318 H1040" class="w dt"/>
+<rect x="1040" y="310" width="44" height="16" class="ol" style="stroke:var(--data)"/><path d="M1084 318 H1104" class="w dt"/><circle cx="1108" cy="318" r="4" class="ol" style="stroke:var(--data)"/>
+<text x="1160" y="306" text-anchor="end" class="b g">Deer DIN</text><text x="1062" y="346" text-anchor="middle" class="s">330 Ω</text>
+<text x="1000" y="214" text-anchor="end" class="s m">deer data cable, up to ~3 m</text>
+<!-- 2Y out under the bottom to reins -->
+<path d="M740 450 H690 V540 H800" class="w dt"/><path d="M800 540 H990" class="w dt" style="stroke-dasharray:7 5"/><path d="M990 540 H1040" class="w dt"/>
+<rect x="1040" y="532" width="44" height="16" class="ol" style="stroke:var(--data)"/><path d="M1084 540 H1104" class="w dt"/><circle cx="1108" cy="540" r="4" class="ol" style="stroke:var(--data)"/>
+<text x="1160" y="528" text-anchor="end" class="b g">Reins DIN</text><text x="1062" y="568" text-anchor="middle" class="s">330 Ω</text>
+<text x="800" y="562" class="s m">reins data cable, up to ~3 m</text>
+<!-- WROOM-32U note -->
+<rect x="640" y="590" width="520" height="80" rx="4" fill="var(--tint)" stroke="var(--rule)"/>
+<text x="656" y="612" class="s"><tspan class="b">Old 30-pin DevKit instead?</tspan> Same GPIO numbers;</text>
+<text x="656" y="634" class="s">its 5 V pin is labelled VIN and 16/17 may read RX2/TX2.</text>
+<text x="656" y="656" class="s">Avoid WROVER boards: they use GPIO16 and 17 for memory.</text>
+</svg></div>
+<div class="key"><span><i style="background:var(--brick)"></i>+24 V</span><span><i style="background:var(--amber)"></i>+5 V</span><span><i style="background:var(--ink)"></i>ground and switch wiring</span><span><i style="background:var(--data)"></i>data</span></div>
+<p class="cap">The ESP32 is drawn as the 38-pin ESP32-DevKitC-32U, pins counted from the antenna end. Clones differ, so wire to the printed labels, not the position. Never use the SD/CMD/CLK pins (flash memory). Every ground symbol is the same net: ESP32 GND, buck OUT− and IN−, buffer pin 7, supply −V and both strips' GND. The buffer is drawn as the real chip seen from above: notch at the top, pin 1 at the dot, pins 1 to 7 down the left, 8 to 14 back up the right. A small arc is a wire hopping over another, not a joint. Two capacitors on the 5 V rail: a 100 nF ceramic across buffer pins 14 and 7, right at the chip, soaks up the chip's fast switching spikes; a 100 µF electrolytic across 5V and GND near the ESP32 (stripe to GND) covers its radio's current bursts. Both sit across the shared 5 V rail, so they help both parts; neither one feeds power. Grey pins 25, 26 and 27 are kept for the firmware's optional RGB test LED; leave them free.</p>
+</div>
+
+<h3 id="pins">ESP32-32U pin map (38-pin)</h3>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Board label</th><th>GPIO</th><th>Position</th><th>Connects to</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><b>16</b> (RX2 on some)</td><td>16</td><td class="nw">Right 12</td><td>74AHCT125 pin 2 (1A)</td><td>Deer strip data</td></tr>
+<tr><td><b>17</b> (TX2 on some)</td><td>17</td><td class="nw">Right 11</td><td>74AHCT125 pin 5 (2A)</td><td>Reins strip data</td></tr>
+<tr><td><b>18</b></td><td>18</td><td class="nw">Right 9</td><td>330 Ω, LED anode; LED cathode to GND</td><td>State LED, lit while the lights are on</td></tr>
+<tr><td><b>19</b></td><td>19</td><td class="nw">Right 8</td><td>On button, other side to GND</td><td>Turns lights on (internal pull-up)</td></tr>
+<tr><td><b>21</b></td><td>21</td><td class="nw">Right 6</td><td>Off button, other side to GND</td><td>Turns lights off (internal pull-up)</td></tr>
+<tr><td><b>5V</b></td><td>-</td><td class="nw">Left 19</td><td>Buck OUT+ (5.0 V)</td><td>Powers the ESP32 (VIN on 30-pin boards)</td></tr>
+<tr><td><b>GND</b></td><td>-</td><td class="nw">Left 14, right 1, right 7</td><td>Common ground</td><td>Any of them</td></tr>
+<tr><td>2</td><td>2</td><td class="nw">Right 15</td><td>Nothing (onboard LED, if fitted)</td><td>Solid: bridge heard. Blinking: not heard</td></tr>
+<tr><td>0 / BOOT</td><td>0</td><td class="nw">Right 14 and button</td><td>Nothing</td><td>Toggles on and off on the bench</td></tr>
+<tr><td>3V3</td><td>-</td><td class="nw">Left 1</td><td>Nothing</td><td>Don't feed power in here</td></tr>
+<tr><td>SD2, SD3, CMD, SD0, SD1, CLK</td><td>6 to 11</td><td class="nw">Left 16-18, right 17-19</td><td>Nothing</td><td>Wired to flash memory: never use</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section class="band" id="sheet-3"><div class="wrap">
+<h2>Sheet 3. 74AHCT125 pinout, top view</h2>
+<p>Use the through-hole SN74AHCT125N in a 14-pin socket. Two of its four buffers are used. It runs from the buck's 5 V and still reads the ESP32's 3.3 V as a clean high, because AHCT inputs switch at TTL levels.</p>
+<div class="diagram sm"><div class="scroll">
+<svg viewBox="0 0 780 360" role="img" aria-label="74AHCT125 DIP-14 pinout with connections">
+<rect x="310" y="30" width="160" height="300" rx="6" class="ol"/>
+<path d="M372 30 A18 18 0 0 0 408 30" fill="none" stroke="var(--ink)" stroke-width="2"/>
+<circle cx="330" cy="52" r="5" fill="var(--ink)"/>
+<text x="390" y="190" text-anchor="middle" class="b" transform="rotate(-90 390 190)">SN74AHCT125N</text>
+<g id="lp">
+<path d="M290 60 H310 M290 100 H310 M290 140 H310 M290 180 H310 M290 220 H310 M290 260 H310 M290 300 H310 M470 60 H490 M470 100 H490 M470 140 H490 M470 180 H490 M470 220 H490 M470 260 H490 M470 300 H490" class="w gn"/>
+</g>
+<g class="s b">
+<text x="322" y="65">1</text><text x="322" y="105">2</text><text x="322" y="145">3</text><text x="322" y="185">4</text><text x="322" y="225">5</text><text x="322" y="265">6</text><text x="322" y="305">7</text>
+<text x="458" y="65" text-anchor="end">14</text><text x="458" y="105" text-anchor="end">13</text><text x="458" y="145" text-anchor="end">12</text><text x="458" y="185" text-anchor="end">11</text><text x="458" y="225" text-anchor="end">10</text><text x="458" y="265" text-anchor="end">9</text><text x="458" y="305" text-anchor="end">8</text>
+</g>
+<g text-anchor="end">
+<text x="280" y="65">1OE → GND</text>
+<text x="280" y="105" class="g">1A ← GPIO16, deer</text>
+<text x="280" y="145" class="g">1Y → 330 Ω → deer DIN</text>
+<text x="280" y="185">2OE → GND</text>
+<text x="280" y="225" class="g">2A ← GPIO17, reins</text>
+<text x="280" y="265" class="g">2Y → 330 Ω → reins DIN</text>
+<text x="280" y="305" class="b">GND → common ground</text>
+</g>
+<text x="500" y="65" class="b a">VCC ← +5 V, 100 nF to pin 7</text>
+<text x="500" y="105">4OE → GND</text>
+<text x="500" y="145">4A → GND (unused)</text>
+<text x="500" y="185" class="m">4Y no connection</text>
+<text x="500" y="225">3OE → GND</text>
+<text x="500" y="265">3A → GND (unused)</text>
+<text x="500" y="305" class="m">3Y no connection</text>
+</svg></div>
+<p class="cap">Notch up, pin 1 at the dot, numbers run down the left and back up the right. The bench test worked without the buffer because the wire was short; outdoors the longer data run, the cold and the 24 V supply noise make the 5 V signal worth the dollar.</p>
+</div>
+</div></section>
+
+<section class="band" id="sheet-4"><div class="wrap">
+<h2>Sheet 4. Power: one LRS-350-24, a fuse per feed</h2>
+<p>One supply per node. Feed the deer strip at the start, every 10 m and at the far end, each feed through its own 7.5 A fuse. The reins strip gets its own fused feed, and the control board gets a small 2 A fuse. The firmware caps total current at 12 A, under the supply's 14.6 A.</p>
+<div class="diagram"><div class="scroll">
+<svg viewBox="0 0 1180 560" role="img" aria-label="Power wiring: supply, fuse block, strip feeds, reins and control board">
+<!-- AC -->
+<path d="M110 30 V70 M140 30 V70 M170 30 V70" class="w gn"/>
+<text x="190" y="44" class="s">120 V AC from a GFCI outlet</text>
+<g class="s"><text x="110" y="90" text-anchor="middle">L</text><text x="140" y="90" text-anchor="middle">N</text><text x="170" y="90" text-anchor="middle">FG</text></g>
+<!-- PSU -->
+<rect x="60" y="70" width="240" height="230" rx="6" class="ol"/>
+<text x="76" y="130" class="b">Mean Well</text><text x="76" y="152" class="b">LRS-350-24</text>
+<text x="76" y="176" class="s m">24 V, 14.6 A</text><text x="76" y="196" class="s m">V ADJ: leave at 24.0 V</text>
+<text x="292" y="125" text-anchor="end" class="s r">+V ×3</text><text x="292" y="285" text-anchor="end" class="s">−V ×3</text>
+<!-- PSU to fuse block -->
+<path d="M300 120 H360" class="w p24"/><path d="M300 280 H330 V320 H360" class="w gn"/>
+<text x="306" y="110" class="s m">12 AWG</text>
+<!-- Fuse block -->
+<rect x="360" y="70" width="180" height="270" rx="6" class="ol"/>
+<text x="372" y="92" class="s b">6-way ATC fuse block</text>
+<path d="M376 120 V292" class="w p24"/>
+<g class="s">
+<text x="386" y="114">F4 7.5 A, end</text><text x="386" y="154">F3 7.5 A, 20 m</text><text x="386" y="194">F2 7.5 A, 10 m</text><text x="386" y="234">F1 7.5 A, start</text><text x="386" y="266">F5 7.5 A, reins</text><text x="386" y="290">F6 2 A, control</text>
+</g>
+<path d="M370 322 H530" class="w gn" style="stroke-width:5"/><text x="450" y="312" text-anchor="middle" class="s m">negative bus</text>
+<!-- feeds -->
+<path d="M540 100 H1100 V385" class="w p24"/><path d="M540 112 H1112 V385" class="w gn"/>
+<path d="M540 140 H940 V385" class="w p24"/><path d="M540 152 H952 V385" class="w gn"/>
+<path d="M540 180 H780 V385" class="w p24"/><path d="M540 192 H792 V385" class="w gn"/>
+<path d="M540 220 H620 V385" class="w p24"/><path d="M540 232 H632 V385" class="w gn"/>
+<text x="560" y="88" class="s">Each feed: +24 V and GND pair, 14 AWG</text>
+<!-- cap at start -->
+<rect x="612" y="346" width="28" height="14" fill="var(--panel)" stroke="var(--ink)" stroke-width="2"/>
+<text x="604" y="358" text-anchor="end" class="s">1000 µF 35 V</text>
+<!-- strip -->
+<rect x="612" y="385" width="510" height="16" rx="3" fill="var(--tint)" stroke="var(--ink)" stroke-width="2"/>
+<path d="M590 393 H612" class="w dt"/><text x="584" y="398" text-anchor="end" class="s g">DIN</text>
+<g class="s" text-anchor="middle"><text x="626" y="422">0 m</text><text x="786" y="422">10 m</text><text x="946" y="422">20 m</text><text x="1106" y="422">end, 23 m</text></g>
+<text x="660" y="446" class="s m">Deer strip: FCOB WS2814 24 V RGBW, ~320 px for 75 ft</text>
+<!-- control feed -->
+<path d="M420 340 V450 H300" class="w p24"/><path d="M440 340 V462 H300" class="w gn"/>
+<rect x="60" y="430" width="240" height="80" rx="6" class="ol"/>
+<text x="76" y="458" class="b">Control board</text><text x="76" y="480" class="s m">buck, ESP32, 74AHCT125</text><text x="76" y="498" class="s m">(sheet 2)</text>
+<!-- reins feed -->
+<path d="M500 340 V480 H660" class="w p24"/><path d="M485 340 V492 H660" class="w gn"/>
+<rect x="660" y="478" width="320" height="16" rx="3" fill="var(--tint)" stroke="var(--ink)" stroke-width="2"/>
+<text x="660" y="522" class="s m">Reins strip, to the previous deer (1000 µF cap at its input too)</text>
+</svg></div>
+<div class="key"><span><i style="background:var(--brick)"></i>+24 V</span><span><i style="background:var(--ink)"></i>ground</span><span><i style="background:var(--data)"></i>data in</span></div>
+<p class="cap">Drawn for a 75 ft outline (23 m, 4 feeds). A 50 ft deer needs 3 feeds: start, 10 m and the end at about 15 m, which frees F4. Two feeds can share one +V terminal on the supply; the fuse block makes that tidy.</p>
+</div>
+<div class="cols">
+<div><h3>Rules</h3>
+<ul>
+<li><b>Fuse at the supply end</b> of every +24 V feed, never at the strip end.</li>
+<li><b>14 AWG</b> for feeds up to about 8 m long keeps drop under 1 V at 7.5 A. Longer runs: 12 AWG.</li>
+<li><b>1000 µF 35 V electrolytic</b> across +24 V and GND at each strip input, stripe (−) to GND.</li>
+<li><b>Join feeds to the strip pads</b> with solder and adhesive heat-shrink, or the strip's own pigtails and waterproof connectors.</li>
+<li>If your strip's input lead has a fourth backup-data wire (BIN), follow BTF's label for it; the 3-wire FCOB reels have only +24 V, DIN, GND.</li>
+</ul></div>
+<div><h3>Don't</h3>
+<ul>
+<li>Don't put 24 V near the ESP32. It only ever sees the buck's 5 V on VIN.</li>
+<li>Don't plug USB into a node while the buck powers it, unless your board has a diode on its USB 5 V (most DevKits do; check before relying on it). Flash outdoor nodes over the air from the dashboard instead.</li>
+<li>The buck in use (AKEYSRC, 5 to 30 V in) has only 6 V of headroom: leave the supply's V ADJ at 24.0 V, never higher. Don't use an MP1584 (28 V max) or Mini-360 (23 V max).</li>
+<li>Don't join the +24 V of two different supplies. Grounds may be joined; positives never.</li>
+</ul></div>
+</div>
+</div></section>
+
+<section class="band" id="sheet-5"><div class="wrap">
+<h2>Sheet 5. Enclosure layout</h2>
+<p>One weatherproof box per node, non-metal so the radio gets out. Cables enter from the bottom only, each through its own gland, with a drip loop below the box.</p>
+<div class="diagram sm"><div class="scroll">
+<svg viewBox="0 0 780 470" role="img" aria-label="Enclosure layout with glands and antenna">
+<rect x="60" y="60" width="640" height="330" rx="12" class="ol" style="stroke-width:3"/>
+<text x="76" y="50" class="s m">IP65 or better, plastic or polycarbonate, about 300 × 200 × 150 mm</text>
+<path d="M560 60 V8" class="w gn" style="stroke-width:5"/><rect x="550" y="54" width="20" height="12" fill="var(--ink)"/>
+<text x="546" y="26" class="s" text-anchor="end">RP-SMA bulkhead + 2.4 GHz antenna (WROOM-32U only)</text>
+<rect x="85" y="85" width="320" height="110" rx="4" class="ol"/><text x="101" y="115" class="b">LRS-350-24</text><text x="101" y="137" class="s m">fan side clear, 3 cm gap all round</text><text x="101" y="157" class="s m">indoor-rated: keep it dry and shaded</text>
+<rect x="435" y="85" width="240" height="110" rx="4" class="ol"/><text x="451" y="115" class="b">Fuse block</text><text x="451" y="137" class="s m">F1 to F6, negative bus</text>
+<rect x="85" y="220" width="320" height="140" rx="4" class="ol"/><text x="101" y="250" class="b">Control board</text><text x="101" y="272" class="s m">perfboard on standoffs: ESP32,</text><text x="101" y="292" class="s m">74AHCT125 in socket, buck</text><text x="101" y="312" class="s m">screw terminals for every wire</text>
+<rect x="435" y="220" width="240" height="90" rx="4" class="ol"/><text x="451" y="250" class="b">Lever connectors</text><text x="451" y="272" class="s m">feed and data splices</text>
+<circle cx="690" cy="340" r="7" class="ol"/><text x="674" y="345" text-anchor="end" class="s m">breather vent</text>
+<g><circle cx="130" cy="390" r="12" class="ol"/><circle cx="250" cy="390" r="12" class="ol"/><circle cx="370" cy="390" r="12" class="ol"/><circle cx="490" cy="390" r="12" class="ol"/><circle cx="610" cy="390" r="12" class="ol"/></g>
+<g class="s" text-anchor="middle"><text x="130" y="425">AC cord</text><text x="250" y="425">deer feeds</text><text x="370" y="425">deer data</text><text x="490" y="425">reins power</text><text x="610" y="425">reins data</text></g>
+<text x="60" y="456" class="s m">Cable glands, bottom face only. Leave a drip loop on every cable.</text>
+</svg></div></div>
+<ul style="margin-top:16px">
+<li><b>Supply heat.</b> The LRS-350 is an indoor, fan-cooled supply. In a sealed box it runs warm, so give it room, keep the box out of direct sun and capped at the 12 A firmware limit. If a box runs hot, the IP67 Mean Well HLG-320H-24 can mount outside the box instead.</li>
+<li><b>Antenna.</b> On a WROOM-32U, run a U.FL to RP-SMA pigtail to a bulkhead on the top or side, antenna vertical. Never power the board with nothing on the U.FL socket.</li>
+<li><b>Moisture.</b> Add a breather vent and a desiccant pack. Conformal coating on the control board helps through a wet winter.</li>
+<li><b>Buttons and LED.</b> Optional outdoors. If you want them, use an IP67 momentary push button and a panel LED holder on the lid.</li>
+<li><b>Mains.</b> Plug into an outdoor GFCI outlet with an in-use cover. Keep the AC cord on the opposite side of the box from the data wires.</li>
+</ul>
+</div></section>
+
+<section class="band" id="wires"><div class="wrap">
+<h2>Wire list for one node</h2>
+<div class="scroll"><table class="stack">
+<thead><tr><th>From</th><th>To</th><th>Wire</th><th>Note</th></tr></thead>
+<tbody>
+<tr><td>Supply +V</td><td>Fuse block +24 V input</td><td class="nw">12 AWG red</td><td>Short</td></tr>
+<tr><td>Supply −V</td><td>Fuse block negative bus</td><td class="nw">12 AWG black</td><td>Short</td></tr>
+<tr><td>F1 to F4 (7.5 A) and bus</td><td>Deer strip at 0, 10, 20 m and the end</td><td class="nw">14 AWG pair</td><td>Outdoor-rated 2-conductor</td></tr>
+<tr><td>F5 (7.5 A) and bus</td><td>Reins strip input</td><td class="nw">14 AWG pair</td><td>1000 µF cap at the input</td></tr>
+<tr><td>F6 (2 A) and bus</td><td>Buck IN+ and IN−</td><td class="nw">18 AWG pair</td><td>Check 5.0 V at the 5V pin before fitting the ESP32</td></tr>
+<tr><td>Buck OUT+</td><td>ESP32 5V and 74AHCT125 pin 14</td><td class="nw">22 AWG</td><td>5 V</td></tr>
+<tr><td>Buck OUT−</td><td>ESP32 GND and 74AHCT125 pin 7</td><td class="nw">22 AWG</td><td>Also pins 1, 4, 10, 13, 9, 12</td></tr>
+<tr><td>ESP32 GPIO16</td><td>74AHCT125 pin 2 (1A)</td><td class="nw">22 AWG</td><td>Deer data</td></tr>
+<tr><td>ESP32 GPIO17</td><td>74AHCT125 pin 5 (2A)</td><td class="nw">22 AWG</td><td>Reins data</td></tr>
+<tr><td>74AHCT125 pin 3 (1Y)</td><td>330 Ω, then deer DIN</td><td class="nw">data + GND pair</td><td>Resistor at the strip end; run a ground wire with the data</td></tr>
+<tr><td>74AHCT125 pin 6 (2Y)</td><td>330 Ω, then reins DIN</td><td class="nw">data + GND pair</td><td>Same</td></tr>
+<tr><td>ESP32 GPIO18</td><td>330 Ω, LED, GND</td><td class="nw">22 AWG</td><td>Optional</td></tr>
+<tr><td>ESP32 GPIO19 / GPIO21</td><td>On / Off button, GND</td><td class="nw">22 AWG</td><td>Optional</td></tr>
+</tbody></table></div>
+<p class="tag" style="margin-top:10px">For the data runs, one twisted pair of outdoor Cat5 or Cat6 works well: one wire data, its partner ground. Keep each run under about 3 m.</p>
+</div></section>
+
+<section class="band" id="parts"><div class="wrap">
+<h2>Parts per node</h2>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Part</th><th class="n">Qty</th><th>Note</th></tr></thead>
+<tbody>
+<tr><td>ESP32-DevKitC-32U (38-pin) + 2.4 GHz antenna, U.FL to RP-SMA pigtail</td><td class="n">1</td><td>Old 30-pin DevKit also works</td></tr>
+<tr><td>SN74AHCT125N + 14-pin DIP socket</td><td class="n">1</td><td>Adafruit #1787</td></tr>
+<tr><td>100 nF ceramic capacitor</td><td class="n">1</td><td>Across pins 14 and 7</td></tr>
+<tr><td>330 Ω resistors</td><td class="n">3</td><td>2 data, 1 LED</td></tr>
+<tr><td>AKEYSRC buck module, 5-30 V in, 5 V 3 A out</td><td class="n">1</td><td>Fixed 5 V. LM2596 (40 V in) also fine</td></tr>
+<tr><td>100 µF 10 V or higher electrolytic</td><td class="n">1</td><td>Across 5 V and GND, beside the ESP32</td></tr>
+<tr><td>Mean Well LRS-350-24</td><td class="n">1</td><td>Or HLG-320H-24 outside the box</td></tr>
+<tr><td>6-way ATC fuse block with negative bus</td><td class="n">1</td><td>32 V DC rating or better</td></tr>
+<tr><td>ATC fuses: 7.5 A and 2 A</td><td class="n">5 + 1</td><td>Plus spares</td></tr>
+<tr><td>1000 µF 35 V electrolytic capacitors</td><td class="n">2</td><td>Deer and reins inputs</td></tr>
+<tr><td>Perfboard, screw terminals, standoffs</td><td class="n">1 set</td><td></td></tr>
+<tr><td>IP65 enclosure, 5 cable glands, breather vent</td><td class="n">1</td><td>Non-metal</td></tr>
+<tr><td>LED + IP67 push buttons</td><td class="n">1 + 2</td><td>Optional</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section class="band" id="test"><div class="wrap">
+<h2>First power-up, in this order</h2>
+<ol>
+<li>Unplugged, set the supply's input switch to 115 V. The wrong setting can damage it.</li>
+<li>Supply and fuse block only, no fuses in. Check 24.0 V between the +24 V input and the bus.</li>
+<li>Insert F6 only, with the ESP32 and chip out. Check 4.9 to 5.2 V at the 5V header pin.</li>
+<li>Seat the 74AHCT125 and connect the ESP32. The blue LED should go solid once the bridge hears the node.</li>
+<li>Insert F1 to F5. On the dashboard set the pixel count and WRGB order for this deer, then press Identify.</li>
+<li>Run full white for a few minutes and feel every joint and wire for heat before closing the box.</li>
+</ol>
+</div></section>
+</body></html>
