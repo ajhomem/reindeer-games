@@ -2,7 +2,7 @@
 
 Outdoor reindeer cutouts outlined in addressable LED strip (WS2814 RGBW, or RGBCCT with separate warm and cool white), each driven by its own ESP32, all kept in sync over ESP-NOW and controlled from a Raspberry Pi touchscreen. The reindeer can be in different yards: boards relay for each other, so each one only has to reach a neighbour.
 
-Status: working proof of concept (3 boards + Pi). Done work, work in progress and ideas are on the [roadmap board](https://github.com/users/ajhomem/projects/2).
+Status: in development. The firmware and dashboard work on real boards and test strips; the outdoor cutouts are still being built. Done work, work in progress and ideas are on the [roadmap board](https://github.com/users/ajhomem/projects/2).
 
 | Folder | What |
 | --- | --- |
@@ -23,7 +23,7 @@ All screenshots live in [`docs/screenshots`](docs/screenshots). To add one, drop
 | ![Setup](docs/screenshots/setup.png) Setup | ![Pixel map](docs/screenshots/pixel-map.png) Pixel map |
 | ![Network](docs/screenshots/network.png) Network signal | ![Firmware](docs/screenshots/firmware.png) Firmware updates |
 | ![Scene](docs/screenshots/scene.png) Scene chain with reins | ![Schedule](docs/screenshots/schedule.png) Schedule |
-| ![New timer](docs/screenshots/schedule-timer.png) New timer | |
+| ![New timer](docs/screenshots/schedule-timer.png) Timer with sweep-on start | ![RGBCCT strip](docs/screenshots/rgbcct.png) RGBCCT strip with white temperature slider |
 
 ## How it fits together
 
@@ -58,7 +58,7 @@ Node LEDs: the onboard blue LED is solid when it hears the bridge and blinks whe
 
 ## 2. Set up the Raspberry Pi
 
-Start from Raspberry Pi OS **with desktop** (Bookworm or newer). The official 7" DSI display works out of the box.
+Start from Raspberry Pi OS **with desktop** (Bookworm or newer). The dashboard is laid out for a 7" 800x480 DSI touchscreen.
 
 1. Copy the `pi` folder to the Pi, for example to `/home/<you>/reindeer`. A USB stick works, or from the PC:
    `scp -r pi <you>@raspberrypi.local:~/reindeer`
