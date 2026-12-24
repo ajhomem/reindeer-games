@@ -1,6 +1,6 @@
 # Reindeer Games
 
-Outdoor reindeer cutouts outlined in addressable RGBW LED strip (WS2814), each driven by its own ESP32, all kept in sync over ESP-NOW and controlled from a Raspberry Pi touchscreen. The reindeer can be in different yards: boards relay for each other, so each one only has to reach a neighbour.
+Outdoor reindeer cutouts outlined in addressable LED strip (WS2814 RGBW, or RGBCCT with separate warm and cool white), each driven by its own ESP32, all kept in sync over ESP-NOW and controlled from a Raspberry Pi touchscreen. The reindeer can be in different yards: boards relay for each other, so each one only has to reach a neighbour.
 
 Status: working proof of concept (3 boards + Pi). Done work, work in progress and ideas are on the [roadmap board](https://github.com/users/ajhomem/projects/2).
 
@@ -9,7 +9,7 @@ Status: working proof of concept (3 boards + Pi). Done work, work in progress an
 | `firmware/reindeer_node` | ESP32 sketch, one per reindeer |
 | `firmware/reindeer_bridge` | ESP32 sketch plugged into the Pi by USB |
 | `pi/` | Python controller + touch dashboard (`python3 controller.py --demo` runs it with fake reindeer) |
-| `docs/` | [Build plan](docs/build-plan.md), [cost sheet](docs/cost-sheet.md), wiring drawings (`outdoor-wiring.html`, open it in a browser) and screenshots |
+| `docs/` | [Feature list](docs/FEATURES.md), [project guidelines](docs/GUIDELINES.md), [build plan](docs/build-plan.md), [cost sheet](docs/cost-sheet.md), wiring drawings (`outdoor-wiring.html`, open it in a browser) and screenshots |
 
 ![Home screen](docs/screenshots/home.png)
 
@@ -52,7 +52,7 @@ arduino-cli compile --fqbn esp32:esp32:esp32 --upload -p COM4 firmware/reindeer_
 
 Optional but recommended: copy `firmware/ota_key.example.h` to `ota_key.h` in **both** sketch folders and put your own secret in it, and put the same text in `ota_key.txt` next to `controller.py` on the Pi (see "Update key" below). Both files are in `.gitignore`.
 
-When a node boots it blinks its strip white for 1.5 s and shows red, green, blue, white on the first four pixels. If those come out in a different order, pick another **Color order** in Setup on the touchscreen.
+When a node boots it blinks its strip white for 1.5 s and shows red, green, blue, white on the first four pixels. If those come out in a different order, pick another **Color order** in Setup on the touchscreen. For an RGBCCT strip (two WS2811 chips per pixel), press **RGBCCT** there and set the chip order; the reindeer's screen then gets a 3000-6000 K white slider.
 
 Node LEDs: the onboard blue LED is solid when it hears the bridge and blinks when it doesn't. GPIO18 follows on/off. BOOT toggles, GPIO19 to GND turns on, GPIO21 to GND turns off.
 
@@ -88,7 +88,7 @@ You can also open the dashboard from a phone or PC on the same network at `http:
 
 ## The dashboard
 
-- **Home**: one card per reindeer: color, effect, on/off switch, online or offline, signal strength (dBm, from the bridge's side), and when an offline one was last seen. A reindeer shows offline after 5 s without a check-in. The top bar shows whether the bridge is connected and how many are online. **All on / All off** switch everything at once.
+- **Home**: one card per reindeer: color, effect, on/off switch, online or offline, signal strength (dBm, from the bridge's side), and when an offline one was last seen. A reindeer shows offline after 10 s without a check-in. The top bar shows whether the bridge is connected and how many are online. **All on / All off** switch everything at once.
 - **Tap a card**: color presets, R G B W sliders, brightness, effect (solid, breathe, rainbow, chase, twinkle, candy cane) and speed. **Identify** blinks that reindeer white for 3 s so you know which is which. **Setup** sets name, pixel count and color order.
 - **All…**: the same controls, applied to every reindeer.
 
@@ -104,7 +104,7 @@ On a node's serial monitor, `s` shows whether it hears the bridge directly or th
 
 ### Firmware updates over the reindeer network
 
-After the first USB flash, new firmware can go out from the Pi. On a computer, in Arduino use Sketch > Export Compiled Binary (or `arduino-cli compile --fqbn esp32:esp32:esp32 --export-binaries reindeer_node`), open the dashboard at http://<your-pi>.local:8080, go to Network > Firmware and upload `reindeer_node.ino.bin` (and/or `reindeer_bridge.ino.bin`). The Pi recognises which is which from a build stamp inside the file. Then tap Update on a board, or Update all (nodes first, bridge last).
+After the first USB flash, new firmware can go out from the Pi. On a computer, in Arduino use Sketch > Export Compiled Binary (or `arduino-cli compile --fqbn esp32:esp32:esp32 --export-binaries reindeer_node`), open the dashboard at http://<your-pi>.local:8080, go to Network > Firmware and upload `reindeer_node.ino.bin` (and/or `reindeer_bridge.ino.bin`). The Pi recognises which is which from a build stamp inside the file. Then tap Update on a board, or Update all (nodes first, bridge last). The Pi doesn't check the chip type: if your bridge is an ESP32-S3, don't use Update all, and update the bridge by USB with an S3 build.
 
 The Pi sends the image through the bridge in 200-byte pieces, relayed like everything else. The board asks for 32 pieces at a time and asks again for any that got lost, writes them to its spare app slot, checks the SHA-256 and only then switches over and restarts. A reindeer keeps its lights running meanwhile. About 2 to 4 minutes per board for a 1 MB image, longer through several relays or with weak signal. The bridge updates itself the same way over USB. If new firmware doesn't hear the controller within 3 minutes of starting (node: bridge beacon; bridge: a line from the Pi, which pings every 20 s), it switches back to the previous firmware by itself.
 
@@ -123,7 +123,7 @@ Normally effects run along the strip, pixel 1 to the end. If the strip is folded
 
 Rainbow, chase, twinkle and candy cane follow the map; solid and breathe look the same as before, apart from dark sections. **Remove map** goes back to running along the strip. The card on the home screen says "mapped" when the reindeer confirms it has the map. The map is kept in `nodes.json` on the Pi too, so **Map** reopens it, and **Send again** restores it to a replaced board.
 
-How it works: the Pi turns each tap into a position along the chosen direction and sends the reindeer a short list of "pixel N is at position U" (one per section, up to 192, `MAP` command on the bridge). The node fills in the pixels between and runs the effects on those positions instead of pixel numbers, so pixels with the same position always match, on every reindeer in step. On the node's serial monitor, `m` prints its map. The map messages need the new firmware on the bridge and the node; boards on the older firmware just pass them on.
+How it works: the Pi turns each tap into a position along the chosen direction and sends the reindeer a short list of "pixel N is at position U" (one per section, up to 384, `MAP` command on the bridge). The node fills in the pixels between and runs the effects on those positions instead of pixel numbers, so pixels with the same position always match, on every reindeer in step. On the node's serial monitor, `m` prints its map. The map messages need the new firmware on the bridge and the node; boards on the older firmware just pass them on.
 
 ![Pixel map screen](docs/screenshots/pixel-map.png)
 
@@ -207,7 +207,7 @@ Every 3 s per board: `{"t":"nb","mac":"24:6F:28:AA:BB:CC","hops":1,"n":[{"mac":"
 
 Pixel map: `TST <mac> start=10 n=10 hold=60` lights pixels 10-19 only (n=0 stops). `MAP <mac> s=<session> p=<part> of=<parts> span=<px> d=<base64>` sends one part of a map (anchors of 2-byte pixel + 2-byte position, little-endian; of=0 removes it). Nodes report `{"t":"map","mac":"..","s":1234,"n":8,"span":30,"crc":28266}` every 10 s.
 
-Effects: 0 solid, 1 breathe, 2 rainbow, 3 chase, 4 twinkle, 5 candy cane. Color orders: 0 GRBW, 1 RGBW, 2 WRGB, 3 RBGW, 4 GRB (plain RGB strips for bench tests).
+Effects: 0 solid, 1 breathe, 2 rainbow, 3 chase, 4 twinkle, 5 candy cane. Color orders: 0 GRBW, 1 RGBW, 2 WRGB, 3 RBGW, 4 GRB (plain RGB strips for bench tests). 32-79 are RGBCCT strips and 224-255 set their white temperature; `reindeer_node.ino` explains the numbering.
 
 ## License
 
